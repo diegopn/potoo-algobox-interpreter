@@ -1194,12 +1194,43 @@ impl<H: Host> Interpreter<H> {
                         let Value::List(items) = target else {
                             return Err(err("indexation sur une variable non liste"));
                         };
-                        if !matches!(&val, Value::Number(_)) {
-                            return Err(err("une liste AlgoBox ne contient que des nombres"));
+                        match val {
+                            Value::Number(number) => {
+                                let mut items = items.borrow_mut();
+                                let slot = list_slot(pos, items.len())?;
+                                items[slot] = Value::Number(number);
+                            }
+                            Value::List(values) => {
+                                let values = values.borrow().clone();
+                                if values
+                                    .iter()
+                                    .any(|value| !matches!(value, Value::Number(_)))
+                                {
+                                    return Err(err(
+                                        "une liste AlgoBox ne contient que des nombres",
+                                    ));
+                                }
+                                let mut items = items.borrow_mut();
+                                let start = pos - 1;
+                                if start > items.len() {
+                                    return Err(err(&format!(
+                                        "poste de liste {pos} hors limites 1..={}",
+                                        items.len() + 1
+                                    )));
+                                }
+                                for (offset, value) in values.into_iter().enumerate() {
+                                    let slot = start + offset;
+                                    if let Some(existing) = items.get_mut(slot) {
+                                        *existing = value;
+                                    } else {
+                                        items.push(value);
+                                    }
+                                }
+                            }
+                            _ => {
+                                return Err(err("une liste AlgoBox ne contient que des nombres"));
+                            }
                         }
-                        let mut items = items.borrow_mut();
-                        let slot = list_slot(pos, items.len())?;
-                        items[slot] = val;
                     } else {
                         self.set(name, val)?;
                     }
