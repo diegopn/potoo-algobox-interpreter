@@ -568,7 +568,7 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
     };
     let functions = parse_functions(&lines, variables_header.unwrap_or(0), &declarations)?;
     let mut parser = LineParser {
-        lines: lines.clone(),
+        lines: &lines,
         at: start,
         declarations: &declarations,
     };
@@ -694,7 +694,7 @@ fn parse_functions(
             scope_declarations.insert(param.to_ascii_lowercase(), DeclaredType::Number);
         }
         let mut parser = LineParser {
-            lines: lines.to_vec(),
+            lines,
             at: body_marker + 1,
             declarations: &scope_declarations,
         };
@@ -724,7 +724,7 @@ fn parse_functions(
 }
 
 struct LineParser<'a> {
-    lines: Vec<(usize, String)>,
+    lines: &'a [(usize, String)],
     at: usize,
     declarations: &'a HashMap<String, DeclaredType>,
 }
@@ -1171,8 +1171,7 @@ impl<H: Host> Interpreter<H> {
                 },
             );
         }
-        let statements = program.statements.clone();
-        if self.block(&statements)?.is_some() {
+        if self.block(&program.statements)?.is_some() {
             return Err(err(
                 "RENVOYER ne peut être utilisé qu'à l'intérieur d'une fonction",
             ));
