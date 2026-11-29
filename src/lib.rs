@@ -1421,15 +1421,15 @@ impl<H: Host> Interpreter<H> {
                     };
                     let start = as_integer(args[0].clone())?;
                     let length = as_integer(args[1].clone())?;
-                    let characters: Vec<char> = value.chars().collect();
                     let start = if start < 0 {
-                        (characters.len() as i64 + start).max(0) as usize
+                        (value.chars().count() as i64 + start).max(0) as usize
                     } else {
-                        (start as usize).min(characters.len())
+                        start as usize
                     };
                     let length = length.max(0) as usize;
-                    let end = start.saturating_add(length).min(characters.len());
-                    return Ok(Value::Text(characters[start..end].iter().collect()));
+                    return Ok(Value::Text(
+                        value.chars().skip(start).take(length).collect(),
+                    ));
                 }
                 "charcodeat" => {
                     require_arity(name, args, 1)?;

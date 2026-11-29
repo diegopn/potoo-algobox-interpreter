@@ -77,6 +77,19 @@ fn cli_executes_reference_feature_and_matches_exact_stdout() {
 }
 
 #[test]
+fn cli_preserves_unicode_substring_positions_and_lengths() {
+    let source = "VARIABLES\ntext EST_DU_TYPE CHAINE\nDEBUT_ALGORITHME\ntext PREND_LA_VALEUR \"açã🙂\"\nAFFICHER text.substr(1,2)\nAFFICHER text.substr(-2,2)\nFIN_ALGORITHME\n";
+    let output = run_cli(source, "");
+
+    assert!(
+        output.status.success(),
+        "AlgoBox CLI failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, "çãã🙂".as_bytes());
+}
+
+#[test]
 fn cli_rejects_zero_index_for_list_assignment_without_panicking() {
     let source = "VARIABLES\nvalues EST_DU_TYPE LISTE\nDEBUT_ALGORITHME\nvalues[0] PREND_LA_VALEUR 1:2\nFIN_ALGORITHME\n";
     let output = run_cli(source, "");
