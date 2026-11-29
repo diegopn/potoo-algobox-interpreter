@@ -88,7 +88,7 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           cd release-assets
           sha256sum *.tar.gz *.zip > SHA256SUMS
-          notes="Initial release of the independent AlgoBox textual interpreter and CLI. Native targets: Linux x86_64 GNU, Windows x86_64 MSVC, Intel macOS x86_64, and Apple silicon macOS arm64. Each archive contains the CLI executable and LICENSE. The CLI accepts one UTF-8 source file, reads LIRE input from standard input, and cannot provide the plotting surface required by drawing instructions. The package interprets textual AlgoBox syntax and does not read the structured editor representation. Installation, usage, and language boundaries: https://github.com/${GITHUB_REPOSITORY}/blob/${tag}/README.md. Verify archives with SHA256SUMS."
+          notes="Release $tag fixes assignment of colon-separated list values at a selected one-based index. Native targets: Linux x86_64 GNU, Windows x86_64 MSVC, Intel macOS x86_64, and Apple silicon macOS arm64. Each archive contains the CLI executable and LICENSE. The CLI accepts one UTF-8 source file, reads LIRE input from standard input, and cannot provide the plotting surface required by drawing instructions. The package interprets textual AlgoBox syntax and does not read the structured editor representation. Installation, usage, and language boundaries: https://github.com/${GITHUB_REPOSITORY}/blob/${tag}/README.md. Verify archives with SHA256SUMS."
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" *.tar.gz *.zip SHA256SUMS \
               --repo "$GITHUB_REPOSITORY" \

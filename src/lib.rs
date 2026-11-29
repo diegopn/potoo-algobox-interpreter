@@ -568,7 +568,7 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
     };
     let functions = parse_functions(&lines, variables_header.unwrap_or(0), &declarations)?;
     let mut parser = LineParser {
-        lines: lines.clone(),
+        lines: &lines,
         at: start,
         declarations: &declarations,
     };
@@ -694,7 +694,7 @@ fn parse_functions(
             scope_declarations.insert(param.to_ascii_lowercase(), DeclaredType::Number);
         }
         let mut parser = LineParser {
-            lines: lines.to_vec(),
+            lines,
             at: body_marker + 1,
             declarations: &scope_declarations,
         };
@@ -724,7 +724,7 @@ fn parse_functions(
 }
 
 struct LineParser<'a> {
-    lines: Vec<(usize, String)>,
+    lines: &'a [(usize, String)],
     at: usize,
     declarations: &'a HashMap<String, DeclaredType>,
 }
@@ -1171,8 +1171,7 @@ impl<H: Host> Interpreter<H> {
                 },
             );
         }
-        let statements = program.statements.clone();
-        if self.block(&statements)?.is_some() {
+        if self.block(&program.statements)?.is_some() {
             return Err(err(
                 "RENVOYER ne peut être utilisé qu'à l'intérieur d'une fonction",
             ));
@@ -1194,12 +1193,43 @@ impl<H: Host> Interpreter<H> {
                         let Value::List(items) = target else {
                             return Err(err("indexation sur une variable non liste"));
                         };
-                        if !matches!(&val, Value::Number(_)) {
-                            return Err(err("une liste AlgoBox ne contient que des nombres"));
+                        match val {
+                            Value::Number(number) => {
+                                let mut items = items.borrow_mut();
+                                let slot = list_slot(pos, items.len())?;
+                                items[slot] = Value::Number(number);
+                            }
+                            Value::List(values) => {
+                                let values = values.borrow().clone();
+                                if values
+                                    .iter()
+                                    .any(|value| !matches!(value, Value::Number(_)))
+                                {
+                                    return Err(err(
+                                        "une liste AlgoBox ne contient que des nombres",
+                                    ));
+                                }
+                                let mut items = items.borrow_mut();
+                                let start = pos - 1;
+                                if start > items.len() {
+                                    return Err(err(&format!(
+                                        "poste de liste {pos} hors limites 1..={}",
+                                        items.len() + 1
+                                    )));
+                                }
+                                for (offset, value) in values.into_iter().enumerate() {
+                                    let slot = start + offset;
+                                    if let Some(existing) = items.get_mut(slot) {
+                                        *existing = value;
+                                    } else {
+                                        items.push(value);
+                                    }
+                                }
+                            }
+                            _ => {
+                                return Err(err("une liste AlgoBox ne contient que des nombres"));
+                            }
                         }
-                        let mut items = items.borrow_mut();
-                        let slot = list_slot(pos, items.len())?;
-                        items[slot] = val;
                     } else {
                         self.set(name, val)?;
                     }
@@ -1391,15 +1421,15 @@ impl<H: Host> Interpreter<H> {
                     };
                     let start = as_integer(args[0].clone())?;
                     let length = as_integer(args[1].clone())?;
-                    let characters: Vec<char> = value.chars().collect();
                     let start = if start < 0 {
-                        (characters.len() as i64 + start).max(0) as usize
+                        (value.chars().count() as i64 + start).max(0) as usize
                     } else {
-                        (start as usize).min(characters.len())
+                        start as usize
                     };
                     let length = length.max(0) as usize;
-                    let end = start.saturating_add(length).min(characters.len());
-                    return Ok(Value::Text(characters[start..end].iter().collect()));
+                    return Ok(Value::Text(
+                        value.chars().skip(start).take(length).collect(),
+                    ));
                 }
                 "charcodeat" => {
                     require_arity(name, args, 1)?;
