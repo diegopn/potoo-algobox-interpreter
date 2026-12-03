@@ -19,6 +19,17 @@
   <img alt="CLI" src="https://img.shields.io/badge/CLI-6A4C93?style=for-the-badge">
 </p>
 
+Run textual AlgoBox algorithms in a portable interpreter for classrooms and Rust applications.
+
+**Key features**
+
+- Execute the documented textual syntax; the structured editor format is outside this crate.
+- Use typed variables, lists, numeric, string and Boolean expressions, and one-based list indexes.
+- Write conditions, loops, local functions, recursion, and statement-form function calls.
+- Connect input, output, plotting, pauses, and random values through host services.
+- Use source-located diagnostics, cancellation, and debugger events in embedding applications.
+
+
 AlgoBox is a French educational algorithm environment with structured and textual editing. This Rust package is part of the Potoo IDE ecosystem and is distributed independently from the desktop interface; it interprets the textual syntax and does not read or recreate the structured editor's internal representation. Integration with the IDE has not been implemented or verified.
 
 ## Original language references
@@ -63,23 +74,6 @@ cargo check --locked
 cargo test --locked --all-targets
 cargo build --release --locked --bin potoo-algobox
 ```
-
-## License
-
-This project is licensed under [GPL-3.0-or-later](LICENSE).
-
-## Support
-
-<p align="left">
-  <a href="https://github.com/sponsors/diegopn"><img alt="Become a sponsor" src="https://img.shields.io/badge/Become_a_sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white"></a>
-</p>
-
-## Project policies
-
-- [Code of conduct](CODE_OF_CONDUCT.md)
-- [Contributing](CONTRIBUTING.md)
-- [Security policy](SECURITY.md)
-- [GPL-3.0-or-later license](LICENSE)
 
 ## Standalone command-line runner
 
@@ -174,3 +168,29 @@ cargo run --locked --bin potoo-algobox -- example.algobox
 ## Use as a Rust library
 
 Call `parse(source)` and pass the resulting `Program` to `Interpreter::new(host).run(&program)`. Implement `Host` to provide input, output, drawing, and random integer services. Hosts can also confirm continuation after each 1,000 output operations, cancel through `should_stop`, and supply configured formula or extension functions through `call_local_function`. Runtime values and final variables are returned as public types.
+
+## License
+
+This project is licensed under [GPL-3.0-or-later](LICENSE).
+
+## Support
+
+If this interpreter is useful in your work, you can support its continued development:
+
+<p align="left">
+  <a href="https://github.com/sponsors/diegopn"><img alt="Become a sponsor" src="https://img.shields.io/badge/Become_a_sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white"></a>
+</p>
+
+## Project policies
+
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security Policy](SECURITY.md)
+
+## DOI and citation
+
+No Figshare DOI is assigned for this project. Use the repository's [main branch](https://github.com/diegopn/potoo-algobox-interpreter/tree/main) as the source.
+
+Suggested reference (ABNT NBR 6023:2018):
+
+> NASCIMENTO, Diego Pereira do. *AlgoBox Interpreter*. 2026. Programa de computador. Disponível em: https://github.com/diegopn/potoo-algobox-interpreter/tree/main. Acesso em: 3 dez. 2026.
