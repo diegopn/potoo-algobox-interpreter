@@ -19,6 +19,17 @@
   <img alt="CLI" src="https://img.shields.io/badge/CLI-6A4C93?style=for-the-badge">
 </p>
 
+Run textual AlgoBox algorithms in a portable interpreter for classrooms and Rust applications.
+
+**Key features**
+
+- Execute the documented textual syntax; the structured editor format is outside this crate.
+- Use typed variables, lists, numeric, string and Boolean expressions, and one-based list indexes.
+- Write conditions, loops, local functions, recursion, and statement-form function calls.
+- Connect input, output, plotting, pauses, and random values through host services.
+- Use source-located diagnostics, cancellation, and debugger events in embedding applications.
+
+
 AlgoBox is a French educational algorithm environment with structured and textual editing. This Rust package is part of the Potoo IDE ecosystem and is distributed independently from the desktop interface; it interprets the textual syntax and does not read or recreate the structured editor's internal representation. Integration with the IDE has not been implemented or verified.
 
 ## Original language references
