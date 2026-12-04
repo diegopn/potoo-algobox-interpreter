@@ -90,6 +90,27 @@ fn cli_preserves_unicode_substring_positions_and_lengths() {
 }
 
 #[test]
+fn cli_preserves_unicode_columns_and_string_escapes() {
+    let output = run_cli(
+        "VARIABLES\nDEBUT_ALGORITHME\nAFFICHER \"á🙂\\nOK\\tEND\"\nFIN_ALGORITHME\n",
+        "",
+    );
+    assert!(
+        output.status.success(),
+        "AlgoBox CLI failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, "á🙂\nOK\tEND".as_bytes());
+
+    let output = run_cli(
+        "VARIABLES\nDEBUT_ALGORITHME\nAFFICHER \"á🙂\" !\nFIN_ALGORITHME\n",
+        "",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("3:6:"));
+}
+
+#[test]
 fn cli_rejects_zero_index_for_list_assignment_without_panicking() {
     let source = "VARIABLES\nvalues EST_DU_TYPE LISTE\nDEBUT_ALGORITHME\nvalues[0] PREND_LA_VALEUR 1:2\nFIN_ALGORITHME\n";
     let output = run_cli(source, "");
