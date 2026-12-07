@@ -1,6 +1,72 @@
 use super::super::*;
 use super::math::require_arity;
 
+pub(super) fn call(name: &str, args: &[Value]) -> Result<Option<Value>, RuntimeError> {
+    let value = match name {
+        name if is_list_summary_function(name) => list_summary(name, args)?,
+        "ALGOBOX_NB_COMBINAISONS" | "ALGOBOX_COEFF_BINOMIAL" => {
+            let n = as_integer(args.first().cloned().ok_or_else(|| err("n manquant"))?)?;
+            let p = as_integer(args.get(1).cloned().ok_or_else(|| err("p manquant"))?)?;
+            if n < 0 || n > 100 || p < 0 || p > n {
+                return Err(err("paramètres binomiaux hors limites"));
+            }
+            let k = p.min(n - p);
+            let mut result = 1.0;
+            for index in 0..k {
+                result *= (n - index) as f64 / (index + 1) as f64;
+            }
+            Value::Number(result)
+        }
+        "ALGOBOX_LOI_BINOMIALE" => {
+            let trials = as_integer(args.first().cloned().ok_or_else(|| err("n manquant"))?)?;
+            let probability = as_number(args.get(1).cloned().ok_or_else(|| err("p manquant"))?)?;
+            let successes = as_integer(args.get(2).cloned().ok_or_else(|| err("k manquant"))?)?;
+            if trials < 0
+                || trials > 100
+                || successes < 0
+                || successes > trials
+                || !(0.0..=1.0).contains(&probability)
+            {
+                return Err(err("paramètres de loi binomiale hors limites"));
+            }
+            let k = successes.min(trials - successes);
+            let mut coefficient = 1.0;
+            for index in 0..k {
+                coefficient *= (trials - index) as f64 / (index + 1) as f64;
+            }
+            Value::Number(
+                coefficient
+                    * probability.powf(successes as f64)
+                    * (1.0 - probability).powf((trials - successes) as f64),
+            )
+        }
+        "ALGOBOX_LOI_NORMALE_CR" => Value::Number(standard_normal_cdf(as_number(args[0].clone())?)),
+        "ALGOBOX_LOI_NORMALE" => {
+            let mean = as_number(args[0].clone())?;
+            let deviation = as_number(args[1].clone())?;
+            if !mean.is_finite() || !deviation.is_finite() || deviation <= 0.0 {
+                return Err(err("l'écart-type doit être strictement positif"));
+            }
+            Value::Number(standard_normal_cdf(
+                (as_number(args[2].clone())? - mean) / deviation,
+            ))
+        }
+        "ALGOBOX_INVERSE_LOI_NORMALE_CR" => {
+            Value::Number(inverse_standard_normal(as_number(args[0].clone())?)?)
+        }
+        "ALGOBOX_INVERSE_LOI_NORMALE" => {
+            let mean = as_number(args[0].clone())?;
+            let deviation = as_number(args[1].clone())?;
+            if !mean.is_finite() || !deviation.is_finite() || deviation <= 0.0 {
+                return Err(err("l'écart-type doit être strictement positif"));
+            }
+            Value::Number(mean + deviation * inverse_standard_normal(as_number(args[2].clone())?)?)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(value))
+}
+
 pub(super) fn is_list_summary_function(name: &str) -> bool {
     matches!(
         name,

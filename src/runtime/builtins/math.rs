@@ -1,5 +1,99 @@
 use super::super::*;
 
+pub(super) fn call<H: Host>(
+    interpreter: &mut Interpreter<H>,
+    name: &str,
+    key: &str,
+    args: &[Value],
+) -> Result<Option<Value>, RuntimeError> {
+    if matches!(key, "MAX" | "MIN") {
+        return math_extremum(name, key, args).map(Some);
+    }
+    if matches!(key, "MATH.MAX" | "MATH.MIN") {
+        return math_extremum(name, &key[5..], args).map(Some);
+    }
+
+    let number = |index: usize| {
+        args.get(index)
+            .cloned()
+            .ok_or_else(|| err("argument manquant"))
+            .and_then(as_number)
+    };
+    let value = match key {
+        "SQRT" => Some(number(0)?.sqrt()),
+        "POW" => Some(number(0)?.powf(number(1)?)),
+        "FLOOR" => Some(number(0)?.floor()),
+        "COS" => Some(number(0)?.cos()),
+        "SIN" => Some(number(0)?.sin()),
+        "TAN" => Some(number(0)?.tan()),
+        "EXP" => Some(number(0)?.exp()),
+        "LOG" => Some(number(0)?.ln()),
+        "ABS" => Some(number(0)?.abs()),
+        "ROUND" => Some((number(0)? + 0.5).floor()),
+        "ACOS" => Some(number(0)?.acos()),
+        "ASIN" => Some(number(0)?.asin()),
+        "ATAN" => Some(number(0)?.atan()),
+        "ALGOBOX_ARRONDIR" => Some(round_to_decimal_places(number(0)?, number(1)?)?),
+        "RANDOM" => {
+            let value = interpreter.host.random_real(0.0, 1.0).map_err(err)?;
+            if !value.is_finite() || !(0.0..1.0).contains(&value) {
+                return Err(err(
+                    "l'hôte doit fournir une valeur pseudo-aléatoire dans [0, 1)",
+                ));
+            }
+            Some(value)
+        }
+        "ALGOBOX_ALEA_ENT" => {
+            let low = as_integer(
+                args.first()
+                    .cloned()
+                    .ok_or_else(|| err("borne basse manquante"))?,
+            )?;
+            let high = as_integer(
+                args.get(1)
+                    .cloned()
+                    .ok_or_else(|| err("borne haute manquante"))?,
+            )?;
+            if low > high {
+                return Err(err("borne basse supérieure à la borne haute"));
+            }
+            let value = interpreter.host.random_integer(low, high).map_err(err)?;
+            if value < low || value > high {
+                return Err(err("l'hôte a renvoyé un entier hors des bornes demandées"));
+            }
+            Some(value as f64)
+        }
+        "ALGOBOX_FACTORIELLE" => {
+            let value = as_integer(args[0].clone())?;
+            if !(0..70).contains(&value) {
+                return Err(err("la factorielle AlgoBox accepte un entier de 0 à 69"));
+            }
+            Some((1..=value).fold(1.0, |result, factor| result * factor as f64))
+        }
+        _ => None,
+    };
+    if let Some(value) = value {
+        return Ok(Some(Value::Number(value)));
+    }
+
+    let value = match key {
+        "PARSEINT" => {
+            let Value::Text(value) = &args[0] else {
+                return Err(err("`parseInt` nécessite une chaîne de caractères"));
+            };
+            Value::Number(parse_integer_prefix(value))
+        }
+        "PARSEFLOAT" => {
+            let Value::Text(value) = &args[0] else {
+                return Err(err("`parseFloat` nécessite une chaîne de caractères"));
+            };
+            Value::Number(parse_real_prefix(value))
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(value))
+}
+
 pub(super) fn require_arity(
     name: &str,
     args: &[Value],
