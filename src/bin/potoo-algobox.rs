@@ -1,13 +1,21 @@
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use potoo_algobox_interpreter::{Host, Interpreter, Value, parse};
 
 struct CliHost {
     state: u64,
+    output: BufWriter<io::Stdout>,
+}
+
+impl CliHost {
+    fn flush_output(&mut self) -> Result<(), String> {
+        self.output.flush().map_err(|error| error.to_string())
+    }
 }
 impl Host for CliHost {
     fn input(&mut self) -> Result<String, String> {
+        self.flush_output()?;
         let mut text = String::new();
         io::stdin()
             .read_line(&mut text)
@@ -16,16 +24,16 @@ impl Host for CliHost {
     }
     fn display(&mut self, value: &Value, newline: bool) -> Result<(), String> {
         if newline {
-            println!("{value}");
+            writeln!(self.output, "{value}").map_err(|error| error.to_string())?;
         } else {
-            print!("{value}");
-            io::stdout().flush().map_err(|e| e.to_string())?;
+            write!(self.output, "{value}").map_err(|error| error.to_string())?;
         }
         Ok(())
     }
     fn confirm_continue_after_output_limit(&mut self) -> Result<bool, String> {
-        print!("1 000 affichages produits. Continuer ? [c/N] ");
-        io::stdout().flush().map_err(|e| e.to_string())?;
+        write!(self.output, "1 000 affichages produits. Continuer ? [c/N] ")
+            .map_err(|error| error.to_string())?;
+        self.flush_output()?;
         let mut response = String::new();
         io::stdin()
             .read_line(&mut response)
@@ -36,6 +44,7 @@ impl Host for CliHost {
         ))
     }
     fn pause(&mut self) -> Result<(), String> {
+        self.flush_output()?;
         let mut line = String::new();
         io::stdin()
             .read_line(&mut line)
@@ -79,8 +88,12 @@ fn run() -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .as_nanos() as u64
         | 1;
-    Interpreter::new(CliHost { state: seed })
-        .run(&program)
-        .map_err(|e| e.to_string())?;
+    let mut interpreter = Interpreter::new(CliHost {
+        state: seed,
+        output: BufWriter::new(io::stdout()),
+    });
+    let execution = interpreter.run(&program);
+    interpreter.host_mut().flush_output()?;
+    execution.map_err(|error| error.to_string())?;
     Ok(())
 }

@@ -32,7 +32,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 #[test]
-fn parsing_large_text_does_not_allocate_a_character_vector() {
+fn parsing_large_text_does_not_duplicate_source_lines() {
     let content = "a".repeat(5 * 1024 * 1024);
     let source = format!("VARIABLES\nDEBUT_ALGORITHME\nAFFICHER \"{content}\"\nFIN_ALGORITHME\n");
     drop(content);
@@ -43,8 +43,8 @@ fn parsing_large_text_does_not_allocate_a_character_vector() {
     std::hint::black_box(program);
 
     assert!(
-        allocated < source.len() * 6,
-        "parsing allocated {allocated} bytes for a {} byte source",
+        allocated < source.len() * 3,
+        "parsing allocated {allocated} bytes for a {} byte source; expected fewer than 3x input size",
         source.len()
     );
 }

@@ -9,6 +9,9 @@ homepage = "https://diegopn.github.io/potoo-site/manual/algobox/"
 readme = "README.md"
 description = "A Rust interpreter for the textual AlgoBox educational algorithm language."
 
+[profile.release]
+strip = "symbols"
+
 [lib]
 name = "potoo_algobox_interpreter"
 path = "src/lib.rs"

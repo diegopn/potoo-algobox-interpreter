@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeclaredType {
@@ -11,7 +12,7 @@ pub(crate) enum DeclaredType {
 #[derive(Clone, Debug)]
 pub struct Program {
     pub(crate) declarations: HashMap<String, DeclaredType>,
-    pub(crate) functions: HashMap<String, Function>,
+    pub(crate) functions: Arc<HashMap<String, Arc<Function>>>,
     pub(crate) statements: Vec<Stmt>,
 }
 

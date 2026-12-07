@@ -1,0 +1,153 @@
+use super::super::*;
+use super::math::require_arity;
+
+pub(super) fn is_list_summary_function(name: &str) -> bool {
+    matches!(
+        name,
+        "ALGOBOX_SOMME"
+            | "ALGOBOX_MOYENNE"
+            | "ALGOBOX_VARIANCE"
+            | "ALGOBOX_ECART_TYPE"
+            | "ALGOBOX_MEDIANE"
+            | "ALGOBOX_QUARTILE1"
+            | "ALGOBOX_QUARTILE3"
+            | "ALGOBOX_QUARTILE1_BIS"
+            | "ALGOBOX_QUARTILE3_BIS"
+            | "ALGOBOX_MINIMUM"
+            | "ALGOBOX_MAXIMUM"
+            | "ALGOBOX_POS_MINIMUM"
+            | "ALGOBOX_POS_MAXIMUM"
+    )
+}
+
+pub(super) fn list_summary(name: &str, args: &[Value]) -> Result<Value, RuntimeError> {
+    require_arity(name, args, 3)?;
+    let Value::List(items) = &args[0] else {
+        return Err(err("une liste de nombres est attendue"));
+    };
+    let items = items.borrow();
+    let first = as_index(args[1].clone())?;
+    let last = as_index(args[2].clone())?;
+    let start = list_slot(first, items.len())?;
+    let end = list_slot(last, items.len())?;
+    if start > end {
+        return Err(err("intervalle de liste inversé"));
+    }
+    let numbers = items[start..=end]
+        .iter()
+        .cloned()
+        .map(as_number)
+        .collect::<Result<Vec<_>, _>>()?;
+    if numbers.iter().any(|number| !number.is_finite()) {
+        return Err(err("les opérations statistiques exigent des nombres finis"));
+    }
+    let count = numbers.len();
+    let sum = numbers.iter().sum::<f64>();
+    let mean = sum / count as f64;
+    let variance = numbers
+        .iter()
+        .map(|number| (number - mean).powi(2))
+        .sum::<f64>()
+        / count as f64;
+
+    let result = match name {
+        "ALGOBOX_SOMME" => sum,
+        "ALGOBOX_MOYENNE" => mean,
+        "ALGOBOX_VARIANCE" => variance,
+        "ALGOBOX_ECART_TYPE" => variance.sqrt(),
+        "ALGOBOX_MINIMUM" => numbers.iter().copied().fold(f64::INFINITY, f64::min),
+        "ALGOBOX_MAXIMUM" => numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        "ALGOBOX_POS_MINIMUM" | "ALGOBOX_POS_MAXIMUM" => {
+            let selected = if name == "ALGOBOX_POS_MINIMUM" {
+                numbers
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, left), (_, right)| left.total_cmp(right))
+            } else {
+                numbers
+                    .iter()
+                    .enumerate()
+                    .max_by(|(_, left), (_, right)| left.total_cmp(right))
+            }
+            .map(|(index, _)| index)
+            .ok_or_else(|| err("intervalle de liste vide"))?;
+            return Ok(Value::Number((first + selected) as f64));
+        }
+        "ALGOBOX_MEDIANE" => median(numbers.clone()),
+        "ALGOBOX_QUARTILE1" | "ALGOBOX_QUARTILE3" => {
+            if count < 4 {
+                return Err(err("les quartiles exigent au moins 4 valeurs"));
+            }
+            let mut sorted = numbers.clone();
+            sorted.sort_by(f64::total_cmp);
+            let midpoint = count / 2;
+            let half = if name == "ALGOBOX_QUARTILE1" {
+                &sorted[..midpoint]
+            } else if count % 2 == 0 {
+                &sorted[midpoint..]
+            } else {
+                &sorted[midpoint + 1..]
+            };
+            median(half.to_vec())
+        }
+        "ALGOBOX_QUARTILE1_BIS" | "ALGOBOX_QUARTILE3_BIS" => {
+            if count < 4 {
+                return Err(err("les quartiles exigent au moins 4 valeurs"));
+            }
+            let mut sorted = numbers;
+            sorted.sort_by(f64::total_cmp);
+            let fraction = if name == "ALGOBOX_QUARTILE1_BIS" {
+                0.25
+            } else {
+                0.75
+            };
+            let rank = ((count as f64 * fraction).ceil() as usize).max(1);
+            sorted[rank - 1]
+        }
+        _ => return Err(err(format!("fonction de liste inconnue `{name}`"))),
+    };
+    Ok(Value::Number(result))
+}
+
+pub(super) fn median(mut sorted: Vec<f64>) -> f64 {
+    sorted.sort_by(f64::total_cmp);
+    let middle = sorted.len() / 2;
+    if sorted.len() % 2 == 0 {
+        (sorted[middle - 1] + sorted[middle]) / 2.0
+    } else {
+        sorted[middle]
+    }
+}
+
+pub(super) fn standard_normal_cdf(x: f64) -> f64 {
+    let t = 1.0 / (1.0 + 0.231_641_9 * x.abs());
+    let density = 0.398_942_280_401_432_7 * (-0.5 * x * x).exp();
+    let tail = density
+        * t
+        * (0.319_381_53
+            + t * (-0.356_563_782
+                + t * (1.781_477_937 + t * (-1.821_255_978 + t * 1.330_274_429))));
+    if x >= 0.0 { 1.0 - tail } else { tail }
+}
+
+pub(super) fn inverse_standard_normal(probability: f64) -> Result<f64, RuntimeError> {
+    if !probability.is_finite() || !(0.0..=1.0).contains(&probability) {
+        return Err(err("la probabilité doit être comprise entre 0 et 1"));
+    }
+    if probability == 0.0 {
+        return Ok(f64::NEG_INFINITY);
+    }
+    if probability == 1.0 {
+        return Ok(f64::INFINITY);
+    }
+    let (mut lower, mut upper) = (-38.0, 38.0);
+    for _ in 0..128 {
+        let middle = (lower + upper) / 2.0;
+        if standard_normal_cdf(middle) < probability {
+            lower = middle;
+        } else {
+            upper = middle;
+        }
+    }
+    Ok((lower + upper) / 2.0)
+}
