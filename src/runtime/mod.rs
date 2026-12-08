@@ -1,0 +1,143 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use crate::ast::{DeclaredType, Expr, Function, Op, Program, Stmt, Unary};
+use crate::value::Value;
+
+mod builtins;
+mod expressions;
+mod functions;
+mod state;
+mod statements;
+mod values;
+
+use values::*;
+
+pub trait Host {
+    fn input(&mut self) -> Result<String, String>;
+    fn display(&mut self, value: &Value, newline: bool) -> Result<(), String>;
+    /// Called after each 1,000 output operations. Return true to continue.
+    fn confirm_continue_after_output_limit(&mut self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn pause(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn should_stop(&mut self) -> bool {
+        false
+    }
+    fn draw(&mut self, command: &str, args: &[Value]) -> Result<(), String>;
+    fn random_integer(&mut self, lower: i64, upper: i64) -> Result<i64, String>;
+    fn random_real(&mut self, lower: f64, upper: f64) -> Result<f64, String> {
+        const SCALE: i64 = 1_000_000_000_000;
+        if !lower.is_finite() || !upper.is_finite() || lower > upper {
+            return Err("invalid real random range".to_owned());
+        }
+        if lower == upper {
+            return Ok(lower);
+        }
+        let sample = self.random_integer(0, SCALE - 1)?;
+        if !(0..SCALE).contains(&sample) {
+            return Err("host returned an integer outside the requested random range".to_owned());
+        }
+        let unit = sample as f64 / SCALE as f64;
+        let value = if lower.is_sign_positive() == upper.is_sign_positive() {
+            lower + (upper - lower) * unit
+        } else {
+            lower * (1.0 - unit) + upper * unit
+        };
+        Ok(value.max(lower).min(upper.next_down()))
+    }
+    fn call_local_function(
+        &mut self,
+        _name: &str,
+        _args: &[Value],
+    ) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Execution {
+    pub variables: HashMap<String, Value>,
+    pub instructions: usize,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeError {
+    pub message: String,
+}
+impl fmt::Display for RuntimeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for RuntimeError {}
+
+pub struct Interpreter<H: Host> {
+    host: H,
+    variables: HashMap<String, Value>,
+    types: HashMap<String, DeclaredType>,
+    functions: Arc<HashMap<String, Arc<Function>>>,
+    instructions: usize,
+    call_depth: usize,
+    loop_iterations: usize,
+    outputs_since_confirmation: usize,
+}
+impl<H: Host> Interpreter<H> {
+    pub fn new(host: H) -> Self {
+        Self {
+            host,
+            variables: HashMap::new(),
+            types: HashMap::new(),
+            functions: Arc::new(HashMap::new()),
+            instructions: 0,
+            call_depth: 0,
+            loop_iterations: 0,
+            outputs_since_confirmation: 0,
+        }
+    }
+    pub fn host(&self) -> &H {
+        &self.host
+    }
+    pub fn host_mut(&mut self) -> &mut H {
+        &mut self.host
+    }
+    pub fn run(&mut self, program: &Program) -> Result<Execution, RuntimeError> {
+        self.types = program.declarations.clone();
+        self.functions = program.functions.clone();
+        self.variables.clear();
+        self.instructions = 0;
+        self.call_depth = 0;
+        self.loop_iterations = 0;
+        self.outputs_since_confirmation = 0;
+        for (name, ty) in &self.types {
+            self.variables.insert(
+                name.clone(),
+                match ty {
+                    DeclaredType::Number => Value::Number(0.0),
+                    DeclaredType::Text => Value::Text(String::new()),
+                    DeclaredType::Boolean => Value::Boolean(false),
+                    DeclaredType::List => Value::List(Rc::new(RefCell::new(Vec::new()))),
+                },
+            );
+        }
+        if self.block(&program.statements)?.is_some() {
+            return Err(err(
+                "RENVOYER ne peut être utilisé qu'à l'intérieur d'une fonction",
+            ));
+        }
+        Ok(Execution {
+            variables: std::mem::take(&mut self.variables),
+            instructions: self.instructions,
+        })
+    }
+}
+
+fn err(message: impl ToString) -> RuntimeError {
+    RuntimeError {
+        message: message.to_string(),
+    }
+}
