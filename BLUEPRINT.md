@@ -54,6 +54,8 @@ The paths below are the current Rust source inventory. Responsibility is grouped
 
 The library surface and its host traits are defined in `src/lib.rs` and the modules it re-exports. Prefer the existing parse/check/execute entry points and host abstractions when embedding the interpreter. Host implementations may provide input, output, files, graphics, time, randomness, modules or other services only where the current API exposes them. Avoid global process state and keep host effects observable and testable.
 
+The parser retains statement lines and columns for runtime errors and optional debugger callbacks. `run_located` returns the existing runtime error with an optional statement span. Debug snapshots contain rendered values and do not expose mutable lists. Each interpreter reports positions relative to its parsed source. Hosts own file identity and the mapping of external formula events.
+
 ## Diagnostics and failure behavior
 
 - Syntax and analysis errors should identify the relevant source span or location where the current model supports it.

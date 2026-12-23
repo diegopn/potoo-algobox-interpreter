@@ -169,6 +169,12 @@ cargo run --locked --bin potoo-algobox -- example.algobox
 
 Call `parse(source)` and pass the resulting `Program` to `Interpreter::new(host).run(&program)`. Implement `Host` to provide input, output, drawing, and random integer services. Hosts can also confirm continuation after each 1,000 output operations, cancel through `should_stop`, and supply configured formula or extension functions through `call_local_function`. Runtime values and final variables are returned as public types.
 
+For debugging, return true from `Host::is_debugging` and handle `Host::on_statement`. Each `ExecutionPoint` contains the original one-based line and column and a sorted snapshot of visible variable names and rendered values. Loop headers are reported again on subsequent iterations. Returning an error from the callback stops execution. `should_stop` remains active with or without debugging.
+
+Use `Interpreter::run_located` to obtain a `LocatedRuntimeError`. Its `location` is optional and refers to the responsible statement in the parsed program. The existing `run` and `RuntimeError` interfaces remain available.
+
+An editor can remove source instrumentation and forward these snapshots to its debugger. For an external formula file, run its parsed program with a host associated with that file and attach its path and source to the events. If the host evaluates a formula through another engine, that host must map the engine's positions to the formula file. The interpreter reports positions in the source passed to `parse` and does not assign file paths.
+
 ## License
 
 This project is licensed under [GPL-3.0-or-later](LICENSE).

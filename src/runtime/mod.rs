@@ -1,10 +1,11 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::ast::{DeclaredType, Expr, Function, Op, Program, Stmt, Unary};
+use crate::diagnostic::Span;
 use crate::value::Value;
 
 mod builtins;
@@ -28,6 +29,14 @@ pub trait Host {
     }
     fn should_stop(&mut self) -> bool {
         false
+    }
+    /// Enable callbacks before source statements execute.
+    fn is_debugging(&self) -> bool {
+        false
+    }
+    /// Receives a snapshot before a statement. Return an error to stop execution.
+    fn on_statement(&mut self, _point: &ExecutionPoint) -> Result<(), String> {
+        Ok(())
     }
     fn draw(&mut self, command: &str, args: &[Value]) -> Result<(), String>;
     fn random_integer(&mut self, lower: i64, upper: i64) -> Result<i64, String>;
@@ -66,6 +75,35 @@ pub struct Execution {
     pub instructions: usize,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VariableSnapshot {
+    pub name: String,
+    pub value: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExecutionPoint {
+    pub location: Span,
+    pub variables: Vec<VariableSnapshot>,
+}
+/// A runtime error with a source location when an instruction is known.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocatedRuntimeError {
+    pub error: RuntimeError,
+    pub location: Option<Span>,
+}
+impl fmt::Display for LocatedRuntimeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(location) = self.location {
+            write!(f, "{}:{}: ", location.line, location.column)?;
+        }
+        self.error.fmt(f)
+    }
+}
+impl std::error::Error for LocatedRuntimeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeError {
     pub message: String,
 }
@@ -85,6 +123,10 @@ pub struct Interpreter<H: Host> {
     call_depth: usize,
     loop_iterations: usize,
     outputs_since_confirmation: usize,
+    columns: Vec<usize>,
+    location: Option<Span>,
+    global_names: HashSet<String>,
+    frames: Vec<HashSet<String>>,
 }
 impl<H: Host> Interpreter<H> {
     pub fn new(host: H) -> Self {
@@ -97,6 +139,10 @@ impl<H: Host> Interpreter<H> {
             call_depth: 0,
             loop_iterations: 0,
             outputs_since_confirmation: 0,
+            columns: Vec::new(),
+            location: None,
+            global_names: HashSet::new(),
+            frames: Vec::new(),
         }
     }
     pub fn host(&self) -> &H {
@@ -106,6 +152,10 @@ impl<H: Host> Interpreter<H> {
         &mut self.host
     }
     pub fn run(&mut self, program: &Program) -> Result<Execution, RuntimeError> {
+        self.columns.clone_from(&program.columns);
+        self.location = None;
+        self.global_names = program.declarations.keys().cloned().collect();
+        self.frames.clear();
         self.types = program.declarations.clone();
         self.functions = program.functions.clone();
         self.variables.clear();
@@ -132,6 +182,14 @@ impl<H: Host> Interpreter<H> {
         Ok(Execution {
             variables: std::mem::take(&mut self.variables),
             instructions: self.instructions,
+        })
+    }
+
+    /// Runs the program and reports the responsible statement when available.
+    pub fn run_located(&mut self, program: &Program) -> Result<Execution, LocatedRuntimeError> {
+        self.run(program).map_err(|error| LocatedRuntimeError {
+            error,
+            location: self.location,
         })
     }
 }

@@ -52,7 +52,13 @@ impl<H: Host> Interpreter<H> {
             self.variables.insert(name.clone(), default_value(*ty));
         }
         self.call_depth += 1;
+        self.frames.push(names.into_iter().collect());
+        let caller_location = self.location;
         let result = self.block(&function.body);
+        if result.is_ok() {
+            self.location = caller_location;
+        }
+        self.frames.pop();
         self.call_depth -= 1;
         for (key, (variable, ty)) in saved {
             if let Some(value) = variable {

@@ -8,6 +8,9 @@ mod value;
 
 pub use ast::Program;
 pub use diagnostic::{Diagnostic, Span};
-pub use runtime::{Execution, Host, Interpreter, RuntimeError};
+pub use runtime::{
+    Execution, ExecutionPoint, Host, Interpreter, LocatedRuntimeError, RuntimeError,
+    VariableSnapshot,
+};
 pub use syntax::parse;
 pub use value::{ListReference, Value};

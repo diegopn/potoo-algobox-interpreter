@@ -14,6 +14,7 @@ pub struct Program {
     pub(crate) declarations: HashMap<String, DeclaredType>,
     pub(crate) functions: Arc<HashMap<String, Arc<Function>>>,
     pub(crate) statements: Vec<Stmt>,
+    pub(crate) columns: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -26,6 +27,7 @@ pub(crate) struct Function {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Stmt {
+    Located(usize, Box<Stmt>),
     Assign {
         name: String,
         index: Option<Expr>,

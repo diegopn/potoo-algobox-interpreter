@@ -168,6 +168,10 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
         declarations,
         functions,
         statements,
+        columns: source
+            .lines()
+            .map(|line| line.chars().take_while(|c| c.is_whitespace()).count() + 1)
+            .collect(),
     })
 }
 

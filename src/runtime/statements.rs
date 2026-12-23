@@ -1,10 +1,58 @@
 use super::*;
 
 impl<H: Host> Interpreter<H> {
+    fn notify_statement(&mut self, location: Span) -> Result<(), RuntimeError> {
+        if self.host.is_debugging() {
+            let mut variables: Vec<_> = self
+                .variables
+                .iter()
+                .filter(|(name, _)| {
+                    self.frames.last().is_none_or(|frame| {
+                        self.global_names.contains(*name) || frame.contains(*name)
+                    })
+                })
+                .map(|(name, value)| VariableSnapshot {
+                    name: name.clone(),
+                    value: value.to_string(),
+                })
+                .collect();
+            variables.sort_by(|a, b| a.name.cmp(&b.name));
+            self.host
+                .on_statement(&ExecutionPoint {
+                    location,
+                    variables,
+                })
+                .map_err(err)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn block(&mut self, statements: &[Stmt]) -> Result<Option<Value>, RuntimeError> {
+        let previous = self.location;
+        let result = self.block_inner(statements);
+        if matches!(result, Ok(None)) {
+            self.location = previous;
+        }
+        result
+    }
+
+    fn block_inner(&mut self, statements: &[Stmt]) -> Result<Option<Value>, RuntimeError> {
         for stmt in statements {
-            self.tick()?;
+            let stmt = if let Stmt::Located(line, inner) = stmt {
+                let location = Span {
+                    line: *line,
+                    column: self.columns.get(line - 1).copied().unwrap_or(1),
+                };
+                self.location = Some(location);
+                self.tick()?;
+                self.notify_statement(location)?;
+                inner.as_ref()
+            } else {
+                self.tick()?;
+                stmt
+            };
             match stmt {
+                Stmt::Located(..) => unreachable!("nested statement location"),
                 Stmt::Assign { name, index, value } => {
                     let val = self.eval(value)?;
                     if let Some(index) = index {
@@ -112,6 +160,7 @@ impl<H: Host> Interpreter<H> {
                     }
                 }
                 Stmt::For(name, start, end, body) => {
+                    let location = self.location;
                     let first = as_number(self.eval(start)?)?;
                     let last = as_number(self.eval(end)?)?;
                     if first <= last {
@@ -120,6 +169,11 @@ impl<H: Host> Interpreter<H> {
                         while n <= last {
                             self.tick_loop_iteration(&mut iterations, "POUR")?;
                             self.tick()?;
+                            if iterations > 1
+                                && let Some(location) = location
+                            {
+                                self.notify_statement(location)?;
+                            }
                             self.set(name, Value::Number(n))?;
                             if let Some(value) = self.block(body)? {
                                 return Ok(Some(value));
@@ -133,8 +187,17 @@ impl<H: Host> Interpreter<H> {
                     }
                 }
                 Stmt::While(cond, body) => {
+                    let location = self.location;
                     let mut iterations = 0;
-                    while as_bool(self.eval(cond)?)? {
+                    loop {
+                        if iterations > 0
+                            && let Some(location) = location
+                        {
+                            self.notify_statement(location)?;
+                        }
+                        if !as_bool(self.eval(cond)?)? {
+                            break;
+                        }
                         self.tick_loop_iteration(&mut iterations, "TANT_QUE")?;
                         self.tick()?;
                         if let Some(value) = self.block(body)? {
