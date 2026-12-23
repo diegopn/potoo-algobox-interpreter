@@ -180,3 +180,35 @@ fn caller_errors_use_the_caller_location_after_a_successful_call() {
     );
     assert!(error.error.message.contains("division par zéro"));
 }
+
+#[test]
+fn cancellation_after_statement_callback_prevents_output() {
+    struct StopOnResume(TraceHost);
+    impl Host for StopOnResume {
+        fn input(&mut self) -> Result<String, String> {
+            unreachable!()
+        }
+        fn display(&mut self, _: &Value, _: bool) -> Result<(), String> {
+            panic!("output executed")
+        }
+        fn draw(&mut self, _: &str, _: &[Value]) -> Result<(), String> {
+            unreachable!()
+        }
+        fn random_integer(&mut self, _: i64, _: i64) -> Result<i64, String> {
+            unreachable!()
+        }
+        fn should_stop(&mut self) -> bool {
+            self.0.stop
+        }
+        fn is_debugging(&self) -> bool {
+            true
+        }
+        fn on_statement(&mut self, _: &ExecutionPoint) -> Result<(), String> {
+            self.0.stop = true;
+            Ok(())
+        }
+    }
+    let program = parse("VARIABLES\nDEBUT_ALGORITHME\nAFFICHER 1\nFIN_ALGORITHME").unwrap();
+    let mut interpreter = Interpreter::new(StopOnResume(TraceHost::default()));
+    assert!(interpreter.run(&program).is_err());
+}

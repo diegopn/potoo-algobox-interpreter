@@ -23,6 +23,9 @@ impl<H: Host> Interpreter<H> {
                     variables,
                 })
                 .map_err(err)?;
+            if self.host.should_stop() {
+                return Err(err("exécution interrompue par l'hôte"));
+            }
         }
         Ok(())
     }
