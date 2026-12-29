@@ -212,3 +212,22 @@ fn cancellation_after_statement_callback_prevents_output() {
     let mut interpreter = Interpreter::new(StopOnResume(TraceHost::default()));
     assert!(interpreter.run(&program).is_err());
 }
+
+#[test]
+fn function_locals_do_not_leak_into_nested_calls() {
+    let source = "FONCTION b()\nVARIABLES_FONCTION\nDEBUT_FONCTION\nRENVOYER x\nFIN_FONCTION\nFONCTION a(x)\nVARIABLES_FONCTION\nDEBUT_FONCTION\nRENVOYER b()\nFIN_FONCTION\nVARIABLES\nx EST_DU_TYPE NOMBRE\nDEBUT_ALGORITHME\nx PREND_LA_VALEUR 7\nAFFICHER a(42)\nFIN_ALGORITHME";
+    let program = parse(source).unwrap();
+    let mut interpreter = Interpreter::new(TraceHost::default());
+    interpreter.run(&program).unwrap();
+    assert_eq!(interpreter.host().output, "7");
+}
+
+#[test]
+fn recursion_is_limited_on_a_small_thread_stack() {
+    std::thread::Builder::new().stack_size(2 * 1024 * 1024).spawn(|| {
+        let source = "FONCTION f(n)\nVARIABLES_FONCTION\nDEBUT_FONCTION\nRENVOYER f(n+1)\nFIN_FONCTION\nVARIABLES\nDEBUT_ALGORITHME\nAFFICHER f(0)\nFIN_ALGORITHME";
+        let program = parse(source).unwrap();
+        let result = Interpreter::new(TraceHost::default()).run(&program);
+        assert!(result.unwrap_err().message.contains("récursion"));
+    }).unwrap().join().unwrap();
+}

@@ -43,3 +43,46 @@ FIN_ALGORITHME\n";
     let diagnostics = parse(source).expect_err("unclosed SI block should be rejected");
     assert_eq!(diagnostics[0].message, "instruction AlgoBox non reconnue");
 }
+
+#[test]
+fn malformed_delimiters_and_reserved_names_are_rejected() {
+    for line in ["SI ALORS", "TANT_QUE FAIRE", "a][ PREND_LA_VALEUR 1"] {
+        let source =
+            format!("VARIABLES\na EST_DU_TYPE LISTE\nDEBUT_ALGORITHME\n{line}\nFIN_ALGORITHME");
+        assert!(parse(&source).is_err(), "{line}");
+    }
+    for declaration in [
+        "NOMBRE EST_DU_TYPE NOMBRE",
+        "a EST_DU_TYPE NOMBRE\na EST_DU_TYPE CHAINE",
+    ] {
+        assert!(
+            parse(&format!(
+                "VARIABLES\n{declaration}\nDEBUT_ALGORITHME\nFIN_ALGORITHME"
+            ))
+            .is_err()
+        );
+    }
+    assert!(parse("FONCTION f)(\nVARIABLES\nDEBUT_ALGORITHME\nFIN_ALGORITHME").is_err());
+}
+
+#[test]
+fn conditions_preserve_grouping_and_quoted_keywords() {
+    let source = "VARIABLES\ns EST_DU_TYPE CHAINE\nDEBUT_ALGORITHME\nSI (1+2) < 4 ALORS\nDEBUT_SI\nFIN_SI\nSI s = \" ALORS\" ALORS\nDEBUT_SI\nFIN_SI\nTANT_QUE (1+2) < 0 FAIRE\nDEBUT_TANT_QUE\nFIN_TANT_QUE\nFIN_ALGORITHME";
+    assert!(parse(source).is_ok());
+    assert!(parse(&source.replace("4 ALORS", "4 ALORS nonsense")).is_err());
+}
+
+#[test]
+fn deeply_nested_input_is_rejected() {
+    let source = format!(
+        "VARIABLES\nDEBUT_ALGORITHME\nAFFICHER {}1{}\nFIN_ALGORITHME",
+        "(".repeat(20_000),
+        ")".repeat(20_000)
+    );
+    assert!(parse(&source).is_err());
+    let source = format!(
+        "VARIABLES\nDEBUT_ALGORITHME\nAFFICHER {}1\nFIN_ALGORITHME",
+        "1+".repeat(20_000)
+    );
+    assert!(parse(&source).is_err());
+}

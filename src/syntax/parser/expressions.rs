@@ -5,6 +5,8 @@ pub(super) struct ExprParser {
     tokens: Vec<Token>,
     at: usize,
     line: usize,
+    depth: usize,
+    operators: usize,
 }
 impl ExprParser {
     pub(super) fn parse(source: &str, line: usize) -> Result<Expr, Diagnostic> {
@@ -13,6 +15,8 @@ impl ExprParser {
             tokens,
             at: 0,
             line,
+            depth: 0,
+            operators: 0,
         };
         let expr = p.expression(0)?;
         if p.current().kind != Tk::Eof {
@@ -21,9 +25,22 @@ impl ExprParser {
         Ok(expr)
     }
     fn expression(&mut self, min: u8) -> Result<Expr, Diagnostic> {
+        if self.depth >= 32 {
+            return Err(self.error("profondeur maximale d'expression dépassée"));
+        }
+        self.depth += 1;
+        let result = self.expression_inner(min);
+        self.depth -= 1;
+        result
+    }
+    fn expression_inner(&mut self, min: u8) -> Result<Expr, Diagnostic> {
         let mut left = self.prefix()?;
         loop {
             if self.take(&Tk::LBracket) {
+                self.operators += 1;
+                if self.operators > 128 {
+                    return Err(self.error("expression trop complexe"));
+                }
                 let index = self.expression(0)?;
                 self.expect(Tk::RBracket, "`]` attendu")?;
                 left = Expr::Index(Box::new(left), Box::new(index));
@@ -61,6 +78,10 @@ impl ExprParser {
             };
             if prec < min {
                 break;
+            }
+            self.operators += 1;
+            if self.operators > 128 {
+                return Err(self.error("expression trop complexe"));
             }
             self.at += 1;
             let right = self.expression(prec + 1)?;

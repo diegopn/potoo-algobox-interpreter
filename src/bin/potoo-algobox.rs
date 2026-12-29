@@ -92,7 +92,7 @@ fn run() -> Result<(), String> {
         state: seed,
         output: BufWriter::new(io::stdout()),
     });
-    let execution = interpreter.run(&program);
+    let execution = interpreter.run_located(&program);
     interpreter.host_mut().flush_output()?;
     execution.map_err(|error| error.to_string())?;
     Ok(())

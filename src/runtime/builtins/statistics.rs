@@ -108,19 +108,12 @@ pub(super) fn list_summary(name: &str, args: &[Value]) -> Result<Value, RuntimeE
         return Err(err("les opérations statistiques exigent des nombres finis"));
     }
     let count = numbers.len();
-    let sum = numbers.iter().sum::<f64>();
-    let mean = sum / count as f64;
-    let variance = numbers
-        .iter()
-        .map(|number| (number - mean).powi(2))
-        .sum::<f64>()
-        / count as f64;
 
     let result = match name {
-        "ALGOBOX_SOMME" => sum,
-        "ALGOBOX_MOYENNE" => mean,
-        "ALGOBOX_VARIANCE" => variance,
-        "ALGOBOX_ECART_TYPE" => variance.sqrt(),
+        "ALGOBOX_SOMME" => numbers.iter().sum(),
+        "ALGOBOX_MOYENNE" => mean(&numbers),
+        "ALGOBOX_VARIANCE" => variance(&numbers),
+        "ALGOBOX_ECART_TYPE" => variance(&numbers).sqrt(),
         "ALGOBOX_MINIMUM" => numbers.iter().copied().fold(f64::INFINITY, f64::min),
         "ALGOBOX_MAXIMUM" => numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max),
         "ALGOBOX_POS_MINIMUM" | "ALGOBOX_POS_MAXIMUM" => {
@@ -175,11 +168,34 @@ pub(super) fn list_summary(name: &str, args: &[Value]) -> Result<Value, RuntimeE
     Ok(Value::Number(result))
 }
 
+fn mean(numbers: &[f64]) -> f64 {
+    let count = numbers.len() as f64;
+    numbers.iter().map(|number| number / count).sum()
+}
+
+fn variance(numbers: &[f64]) -> f64 {
+    let origin = numbers[0];
+    let count = numbers.len() as f64;
+    let offset = numbers
+        .iter()
+        .map(|number| (number - origin) / count)
+        .sum::<f64>();
+    numbers
+        .iter()
+        .map(|number| ((number - origin) - offset).powi(2) / count)
+        .sum()
+}
+
 pub(super) fn median(mut sorted: Vec<f64>) -> f64 {
     sorted.sort_by(f64::total_cmp);
     let middle = sorted.len() / 2;
     if sorted.len() % 2 == 0 {
-        (sorted[middle - 1] + sorted[middle]) / 2.0
+        let (left, right) = (sorted[middle - 1], sorted[middle]);
+        if left.is_sign_negative() == right.is_sign_negative() {
+            left + (right - left) / 2.0
+        } else {
+            (left + right) / 2.0
+        }
     } else {
         sorted[middle]
     }
@@ -216,4 +232,18 @@ pub(super) fn inverse_standard_normal(probability: f64) -> Result<f64, RuntimeEr
         }
     }
     Ok((lower + upper) / 2.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mean, median, variance};
+
+    #[test]
+    fn statistics_avoid_overflow_and_cancellation() {
+        assert_eq!(mean(&[1e308, 1e308]), 1e308);
+        assert_eq!(mean(&[-1e308, 1e308]), 0.0);
+        assert_eq!(median(vec![1e308, 1e308]), 1e308);
+        assert_eq!(median(vec![-1e308, 1e308]), 0.0);
+        assert_eq!(variance(&[1e16, 1e16 + 2.0]), 1.0);
+    }
 }

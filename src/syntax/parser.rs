@@ -27,18 +27,63 @@ fn starts_with_ascii_ci(value: &str, prefix: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
+fn keyword_positions<'a>(value: &'a str, needle: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let bytes = value.as_bytes();
+    let mut quote = None;
+    let mut escaped = false;
+    (0..bytes.len()).filter(move |&index| {
+        let byte = bytes[index];
+        if escaped {
+            escaped = false;
+            return false;
+        }
+        if let Some(delimiter) = quote {
+            if byte == 92 {
+                escaped = true;
+            } else if byte == delimiter {
+                quote = None;
+            }
+            return false;
+        }
+        if byte == 34 || byte == 39 {
+            quote = Some(byte);
+            return false;
+        }
+        bytes
+            .get(index..index + needle.len())
+            .is_some_and(|part| part.eq_ignore_ascii_case(needle.as_bytes()))
+    })
+}
 fn find_ascii_ci(value: &str, needle: &str) -> Option<usize> {
-    value
-        .as_bytes()
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+    keyword_positions(value, needle).next()
+}
+fn rfind_ascii_ci(value: &str, needle: &str) -> Option<usize> {
+    keyword_positions(value, needle).last()
 }
 
-fn rfind_ascii_ci(value: &str, needle: &str) -> Option<usize> {
-    value
-        .as_bytes()
-        .windows(needle.len())
-        .rposition(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+fn valid_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && ![
+            "NOMBRE",
+            "CHAINE",
+            "LISTE",
+            "VARIABLES",
+            "SI",
+            "ALORS",
+            "SINON",
+            "POUR",
+            "TANT_QUE",
+            "VRAI",
+            "FAUX",
+            "DEBUT_ALGORITHME",
+            "FIN_ALGORITHME",
+        ]
+        .iter()
+        .any(|word| name.eq_ignore_ascii_case(word))
 }
 
 #[cfg(test)]
@@ -73,6 +118,12 @@ mod keyword_scan_tests {
 }
 
 pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
+    if source.len() > 16 * 1024 * 1024 {
+        return Err(vec![Diagnostic {
+            span: Span { line: 1, column: 1 },
+            message: "source exceeds 16 MiB".into(),
+        }]);
+    }
     let lines: Vec<(usize, &str)> = source
         .lines()
         .enumerate()
@@ -84,6 +135,14 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
                 }
             }
             (n + 1, line)
+        })
+        .collect();
+    let columns: Vec<_> = source
+        .lines()
+        .zip(&lines)
+        .map(|(raw, (_, line))| {
+            let offset = line.as_ptr() as usize - raw.as_ptr() as usize;
+            raw[..offset].chars().count() + 1
         })
         .collect();
     let mut declarations = HashMap::new();
@@ -114,7 +173,22 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
                         }]);
                     }
                 };
-                declarations.insert(name.trim().to_ascii_lowercase(), kind);
+                let name = name.trim();
+                if !valid_name(name)
+                    || declarations
+                        .insert(name.to_ascii_lowercase(), kind)
+                        .is_some()
+                {
+                    return Err(vec![Diagnostic {
+                        span: Span {
+                            line: *line_no,
+                            column: 1,
+                        },
+                        message: format!(
+                            "nom de variable invalide ou déclaré plusieurs fois: {name}"
+                        ),
+                    }]);
+                }
             } else {
                 return Err(vec![Diagnostic {
                     span: Span {
@@ -145,13 +219,16 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
         &lines,
         variables_header.unwrap_or(0),
         &declarations,
+        &columns,
     )?);
     let mut parser = LineParser {
         lines: &lines,
+        columns: &columns,
         at: start,
         declarations: &declarations,
         fallback_declarations: None,
         parameters: &[],
+        depth: 0,
     };
     let statements = parser.block(&["FIN_ALGORITHME"])?;
     if !parser.is_line("FIN_ALGORITHME") {
@@ -168,10 +245,7 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
         declarations,
         functions,
         statements,
-        columns: source
-            .lines()
-            .map(|line| line.chars().take_while(|c| c.is_whitespace()).count() + 1)
-            .collect(),
+        columns,
     })
 }
 
@@ -188,6 +262,7 @@ fn parse_functions(
     lines: &[(usize, &str)],
     before_variables: usize,
     globals: &HashMap<String, DeclaredType>,
+    columns: &[usize],
 ) -> Result<HashMap<String, Arc<Function>>, Vec<Diagnostic>> {
     let mut functions = HashMap::new();
     let mut at = 0;
@@ -216,6 +291,15 @@ fn parse_functions(
                 message: "`)` attendu dans l'en-tête FONCTION".into(),
             }]
         })?;
+        if close < open || !header[close + 1..].trim().is_empty() {
+            return Err(vec![Diagnostic {
+                span: Span {
+                    line: *line_no,
+                    column: 1,
+                },
+                message: "délimiteurs invalides dans l'en-tête FONCTION".into(),
+            }]);
+        }
         let name = header[..open].trim().to_owned();
         let parameters: Vec<String> = if header[open + 1..close].trim().is_empty() {
             Vec::new()
@@ -270,15 +354,30 @@ fn parse_functions(
                     message: format!("type AlgoBox inconnu `{}`", ty.trim()),
                 }]);
             };
-            local_declarations.insert(var.trim().to_ascii_lowercase(), kind);
+            let var = var.trim();
+            if !valid_name(var)
+                || local_declarations
+                    .insert(var.to_ascii_lowercase(), kind)
+                    .is_some()
+            {
+                return Err(vec![Diagnostic {
+                    span: Span {
+                        line: *decl_line_no,
+                        column: 1,
+                    },
+                    message: format!("nom de variable invalide ou déclaré plusieurs fois: {var}"),
+                }]);
+            }
         }
         let (body, next_at) = {
             let mut parser = LineParser {
                 lines,
+                columns,
                 at: body_marker + 1,
                 declarations: &local_declarations,
                 fallback_declarations: Some(globals),
                 parameters: &parameters,
+                depth: 0,
             };
             let body = parser.block(&["FIN_FONCTION"])?;
             if !parser.is_line("FIN_FONCTION") {

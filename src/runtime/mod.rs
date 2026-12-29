@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,6 +7,9 @@ use std::sync::Arc;
 use crate::ast::{DeclaredType, Expr, Function, Op, Program, Stmt, Unary};
 use crate::diagnostic::Span;
 use crate::value::Value;
+
+const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_LIST_ELEMENTS: usize = 1_000_000;
 
 mod builtins;
 mod expressions;
@@ -125,8 +128,7 @@ pub struct Interpreter<H: Host> {
     outputs_since_confirmation: usize,
     columns: Vec<usize>,
     location: Option<Span>,
-    global_names: HashSet<String>,
-    frames: Vec<HashSet<String>>,
+    frames: Vec<(HashMap<String, Value>, HashMap<String, DeclaredType>)>,
 }
 impl<H: Host> Interpreter<H> {
     pub fn new(host: H) -> Self {
@@ -141,7 +143,6 @@ impl<H: Host> Interpreter<H> {
             outputs_since_confirmation: 0,
             columns: Vec::new(),
             location: None,
-            global_names: HashSet::new(),
             frames: Vec::new(),
         }
     }
@@ -154,7 +155,6 @@ impl<H: Host> Interpreter<H> {
     pub fn run(&mut self, program: &Program) -> Result<Execution, RuntimeError> {
         self.columns.clone_from(&program.columns);
         self.location = None;
-        self.global_names = program.declarations.keys().cloned().collect();
         self.frames.clear();
         self.types = program.declarations.clone();
         self.functions = program.functions.clone();

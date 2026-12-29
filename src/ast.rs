@@ -33,7 +33,10 @@ pub(crate) enum Stmt {
         index: Option<Expr>,
         value: Expr,
     },
-    Read(String),
+    Read {
+        name: String,
+        index: Option<Expr>,
+    },
     Display(Expr, bool),
     DisplayCalculation(Expr, bool),
     Evaluate(Expr),

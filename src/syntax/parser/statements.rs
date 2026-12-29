@@ -4,13 +4,36 @@ use crate::ast::{Expr, Stmt};
 
 pub(super) struct LineParser<'a> {
     pub(super) lines: &'a [(usize, &'a str)],
+    pub(super) columns: &'a [usize],
     pub(super) at: usize,
     pub(super) declarations: &'a HashMap<String, DeclaredType>,
     pub(super) fallback_declarations: Option<&'a HashMap<String, DeclaredType>>,
     pub(super) parameters: &'a [String],
+    pub(super) depth: usize,
 }
 impl LineParser<'_> {
+    fn parse_expression(&self, source: &str, line: usize) -> Result<Expr, Diagnostic> {
+        let (_, text) = self.lines[self.at];
+        let offset = text
+            .find(source)
+            .map_or(0, |byte| text[..byte].chars().count());
+        let column = self.columns.get(line - 1).copied().unwrap_or(1) + offset;
+        ExprParser::parse(source, line).map_err(|mut diagnostic| {
+            diagnostic.span.column += column - 1;
+            diagnostic
+        })
+    }
+
     pub(super) fn block(&mut self, ends: &[&str]) -> Result<Vec<Stmt>, Vec<Diagnostic>> {
+        if self.depth >= 32 {
+            return Err(vec![self.error("profondeur maximale des blocs dépassée")]);
+        }
+        self.depth += 1;
+        let result = self.block_inner(ends);
+        self.depth -= 1;
+        result
+    }
+    fn block_inner(&mut self, ends: &[&str]) -> Result<Vec<Stmt>, Vec<Diagnostic>> {
         let mut statements = Vec::new();
         while self.at < self.lines.len() {
             let line = self.lines[self.at].1;
@@ -30,9 +53,17 @@ impl LineParser<'_> {
             if starts_with_ascii_ci(line, "SI ")
                 && let Some(alors) = find_ascii_ci(line, " ALORS")
             {
-                let condition_text = line[3..alors].trim().trim_matches(['(', ')']);
-                let condition =
-                    ExprParser::parse(&condition_text, self.line_no()).map_err(|e| vec![e])?;
+                if alors < 3 {
+                    return Err(vec![self.error("condition SI manquante")]);
+                }
+                let suffix = line[alors + " ALORS".len()..].trim();
+                if !suffix.is_empty() && !suffix.starts_with("//") {
+                    return Err(vec![self.error("texte après ALORS")]);
+                }
+                let condition_text = line[3..alors].trim();
+                let condition = self
+                    .parse_expression(&condition_text, self.line_no())
+                    .map_err(|e| vec![e])?;
                 self.at += 1;
                 self.expect_line("DEBUT_SI")?;
                 let yes = self.block(&["FIN_SI"])?;
@@ -72,9 +103,11 @@ impl LineParser<'_> {
                 let Some(a_pos) = find_ascii_ci(range, " A ") else {
                     return Err(vec![self.error("`A` attendu dans la borne POUR")]);
                 };
-                let start_expr = ExprParser::parse(range[..a_pos].trim(), self.line_no())
+                let start_expr = self
+                    .parse_expression(range[..a_pos].trim(), self.line_no())
                     .map_err(|e| vec![e])?;
-                let end_expr = ExprParser::parse(range[a_pos + 3..].trim(), self.line_no())
+                let end_expr = self
+                    .parse_expression(range[a_pos + 3..].trim(), self.line_no())
                     .map_err(|e| vec![e])?;
                 self.at += 1;
                 self.expect_line("DEBUT_POUR")?;
@@ -87,9 +120,17 @@ impl LineParser<'_> {
                 let Some(pos) = rfind_ascii_ci(line, " FAIRE") else {
                     return Err(vec![self.error("mot-clé FAIRE attendu après TANT_QUE")]);
                 };
-                let condition_text = line[9..pos].trim().trim_matches(['(', ')']);
-                let condition =
-                    ExprParser::parse(&condition_text, self.line_no()).map_err(|e| vec![e])?;
+                if pos < 9 {
+                    return Err(vec![self.error("condition TANT_QUE manquante")]);
+                }
+                let suffix = line[pos + " FAIRE".len()..].trim();
+                if !suffix.is_empty() && !suffix.starts_with("//") {
+                    return Err(vec![self.error("texte après FAIRE")]);
+                }
+                let condition_text = line[9..pos].trim();
+                let condition = self
+                    .parse_expression(&condition_text, self.line_no())
+                    .map_err(|e| vec![e])?;
                 self.at += 1;
                 self.expect_line("DEBUT_TANT_QUE")?;
                 let body = self.block(&["FIN_TANT_QUE"])?;
@@ -98,8 +139,9 @@ impl LineParser<'_> {
                 continue;
             }
             if starts_with_ascii_ci(line, "RENVOYER ") {
-                let value =
-                    ExprParser::parse(line[9..].trim(), self.line_no()).map_err(|e| vec![e])?;
+                let value = self
+                    .parse_expression(line[9..].trim(), self.line_no())
+                    .map_err(|e| vec![e])?;
                 push_stmt!(Stmt::Return(value));
                 self.at += 1;
                 continue;
@@ -113,7 +155,8 @@ impl LineParser<'_> {
                 } else {
                     "AFFICHERCALCUL".len()
                 };
-                let expression = ExprParser::parse(line[skip..].trim(), self.line_no())
+                let expression = self
+                    .parse_expression(line[skip..].trim(), self.line_no())
                     .map_err(|error| vec![error])?;
                 push_stmt!(Stmt::DisplayCalculation(expression, newline));
                 self.at += 1;
@@ -122,15 +165,29 @@ impl LineParser<'_> {
             if starts_with_ascii_ci(line, "AFFICHER*") || starts_with_ascii_ci(line, "AFFICHER ") {
                 let newline = starts_with_ascii_ci(line, "AFFICHER*");
                 let skip = "AFFICHER".len() + usize::from(newline);
-                let expr =
-                    ExprParser::parse(line[skip..].trim(), self.line_no()).map_err(|e| vec![e])?;
+                let expr = self
+                    .parse_expression(line[skip..].trim(), self.line_no())
+                    .map_err(|e| vec![e])?;
                 push_stmt!(Stmt::Display(expr, newline));
                 self.at += 1;
                 continue;
             }
             if starts_with_ascii_ci(line, "LIRE ") {
-                let name = line[5..].trim().to_owned();
-                push_stmt!(Stmt::Read(name));
+                let target = self
+                    .parse_expression(line[5..].trim(), self.line_no())
+                    .map_err(|e| vec![e])?;
+                let (name, index) = match target {
+                    Expr::Variable(name) => (name, None),
+                    Expr::Index(base, index) => match *base {
+                        Expr::Variable(name) => (name, Some(*index)),
+                        _ => return Err(vec![self.error("cible de LIRE invalide")]),
+                    },
+                    _ => return Err(vec![self.error("cible de LIRE invalide")]),
+                };
+                if self.declaration_type(&name).is_none() {
+                    return Err(vec![self.error("variable de LIRE non déclarée")]);
+                }
+                push_stmt!(Stmt::Read { name, index });
                 self.at += 1;
                 continue;
             }
@@ -151,7 +208,7 @@ impl LineParser<'_> {
                     parse_drawing_statement(&line).map_err(|message| vec![self.error(&message)])?;
                 let args = coordinates
                     .iter()
-                    .map(|source| ExprParser::parse(source, self.line_no()))
+                    .map(|source| self.parse_expression(source, self.line_no()))
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|error| vec![error])?;
                 push_stmt!(Stmt::Draw(command, args));
@@ -159,9 +216,9 @@ impl LineParser<'_> {
                 continue;
             }
             if starts_with_ascii_ci(line, "APPELER_FONCTION ") {
-                let expression =
-                    ExprParser::parse(line["APPELER_FONCTION".len()..].trim(), self.line_no())
-                        .map_err(|error| vec![error])?;
+                let expression = self
+                    .parse_expression(line["APPELER_FONCTION".len()..].trim(), self.line_no())
+                    .map_err(|error| vec![error])?;
                 if !matches!(expression, Expr::Call(_, _)) {
                     return Err(vec![
                         self.error("un appel de fonction est attendu après APPELER_FONCTION"),
@@ -177,11 +234,12 @@ impl LineParser<'_> {
                 let (name, index) = if let Some(bracket) = lhs.find('[') {
                     let close = lhs
                         .rfind(']')
+                        .filter(|close| *close > bracket && lhs[*close + 1..].trim().is_empty())
                         .ok_or_else(|| vec![self.error("`]` attendu dans l'indice")])?;
                     (
                         lhs[..bracket].trim().to_owned(),
                         Some(
-                            ExprParser::parse(&lhs[bracket + 1..close], self.line_no())
+                            self.parse_expression(&lhs[bracket + 1..close], self.line_no())
                                 .map_err(|e| vec![e])?,
                         ),
                     )
@@ -191,7 +249,9 @@ impl LineParser<'_> {
                 if self.declaration_type(&name).is_none() {
                     return Err(vec![self.error(&format!("variable `{name}` non déclarée"))]);
                 }
-                let value = ExprParser::parse(rhs, self.line_no()).map_err(|e| vec![e])?;
+                let value = self
+                    .parse_expression(rhs, self.line_no())
+                    .map_err(|e| vec![e])?;
                 push_stmt!(Stmt::Assign { name, index, value });
                 self.at += 1;
                 continue;

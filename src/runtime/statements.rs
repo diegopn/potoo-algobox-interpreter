@@ -3,14 +3,12 @@ use super::*;
 impl<H: Host> Interpreter<H> {
     fn notify_statement(&mut self, location: Span) -> Result<(), RuntimeError> {
         if self.host.is_debugging() {
-            let mut variables: Vec<_> = self
-                .variables
+            let mut visible = self.variables.clone();
+            if let Some((locals, _)) = self.frames.last() {
+                visible.extend(locals.clone());
+            }
+            let mut variables: Vec<_> = visible
                 .iter()
-                .filter(|(name, _)| {
-                    self.frames.last().is_none_or(|frame| {
-                        self.global_names.contains(*name) || frame.contains(*name)
-                    })
-                })
                 .map(|(name, value)| VariableSnapshot {
                     name: name.clone(),
                     value: value.to_string(),
@@ -67,8 +65,15 @@ impl<H: Host> Interpreter<H> {
                         match val {
                             Value::Number(number) => {
                                 let mut items = items.borrow_mut();
-                                let slot = list_slot(pos, items.len())?;
-                                items[slot] = Value::Number(number);
+                                if pos == items.len() + 1 {
+                                    if items.len() >= MAX_LIST_ELEMENTS {
+                                        return Err(err("liste trop longue"));
+                                    }
+                                    items.push(Value::Number(number));
+                                } else {
+                                    let slot = list_slot(pos, items.len())?;
+                                    items[slot] = Value::Number(number);
+                                }
                             }
                             Value::List(values) => {
                                 let values = values.borrow().clone();
@@ -82,6 +87,12 @@ impl<H: Host> Interpreter<H> {
                                 }
                                 let mut items = items.borrow_mut();
                                 let start = pos - 1;
+                                if start
+                                    .checked_add(values.len())
+                                    .is_none_or(|len| len > MAX_LIST_ELEMENTS)
+                                {
+                                    return Err(err("liste trop longue"));
+                                }
                                 if start > items.len() {
                                     return Err(err(&format!(
                                         "poste de liste {pos} hors limites 1..={}",
@@ -105,36 +116,76 @@ impl<H: Host> Interpreter<H> {
                         self.set(name, val)?;
                     }
                 }
-                Stmt::Read(name) => {
+                Stmt::Read { name, index } => {
+                    let index = index
+                        .as_ref()
+                        .map(|index| self.eval(index).and_then(as_index))
+                        .transpose()?;
+                    let ty = self
+                        .type_of(name)
+                        .ok_or_else(|| err("variable non déclarée"))?;
+                    if index.is_some() && ty != DeclaredType::List {
+                        return Err(err("LIRE indexé nécessite une liste"));
+                    }
                     let input = self.host.input().map_err(err)?;
-                    let value = match self.types.get(&name.to_ascii_lowercase()) {
-                        Some(DeclaredType::Number) => Value::Number(
+                    if input.len() > MAX_TEXT_BYTES {
+                        return Err(err("texte trop long"));
+                    }
+                    if let Some(index) = index {
+                        let Value::List(items) = self.variable(name)? else {
+                            return Err(err("liste attendue"));
+                        };
+                        let numbers = input
+                            .split(':')
+                            .map(|part| {
+                                part.trim()
+                                    .parse::<f64>()
+                                    .ok()
+                                    .filter(|number| number.is_finite())
+                                    .map(Value::Number)
+                                    .ok_or_else(|| {
+                                        err("liste attendue: nombres séparés par deux-points")
+                                    })
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let mut items = items.borrow_mut();
+                        let start = index - 1;
+                        if start > items.len() {
+                            return Err(err("indice de liste hors limites"));
+                        }
+                        for (offset, value) in numbers.into_iter().enumerate() {
+                            if let Some(slot) = items.get_mut(start + offset) {
+                                *slot = value;
+                            } else {
+                                items.push(value);
+                            }
+                        }
+                        continue;
+                    }
+                    let value = match ty {
+                        DeclaredType::Number => Value::Number(
                             input
                                 .trim()
                                 .parse()
                                 .map_err(|_| err("entrée numérique attendue"))?,
                         ),
-                        Some(DeclaredType::Text) => Value::Text(input),
-                        Some(DeclaredType::Boolean) => {
-                            match input.trim().to_ascii_lowercase().as_str() {
-                                "true" | "vrai" => Value::Boolean(true),
-                                "false" | "faux" => Value::Boolean(false),
-                                _ => return Err(err("valeur logique attendue")),
-                            }
-                        }
-                        Some(DeclaredType::List) => {
+                        DeclaredType::Text => Value::Text(input),
+                        DeclaredType::Boolean => match input.trim().to_ascii_lowercase().as_str() {
+                            "true" | "vrai" => Value::Boolean(true),
+                            "false" | "faux" => Value::Boolean(false),
+                            _ => return Err(err("valeur logique attendue")),
+                        },
+                        DeclaredType::List => {
                             let values = input
                                 .split(':')
                                 .map(|part| {
-                                    part.trim()
-                                        .parse::<f64>()
-                                        .map(Value::Number)
-                                        .map_err(|_| err("liste attendue: nombres séparés par `:`"))
+                                    part.trim().parse::<f64>().map(Value::Number).map_err(|_| {
+                                        err("liste attendue: nombres séparés par deux-points")
+                                    })
                                 })
                                 .collect::<Result<Vec<_>, _>>()?;
                             Value::List(Rc::new(RefCell::new(values)))
                         }
-                        None => return Err(err("variable non déclarée")),
                     };
                     self.set(name, value)?;
                 }
@@ -149,7 +200,17 @@ impl<H: Host> Interpreter<H> {
                     self.note_output()?;
                 }
                 Stmt::Evaluate(expression) => {
-                    self.eval(expression)?;
+                    if let Expr::Call(name, args) = expression
+                        && self.functions.contains_key(&name.to_ascii_lowercase())
+                    {
+                        let values = args
+                            .iter()
+                            .map(|arg| self.eval(arg))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        self.call_function(name, &values, true)?;
+                    } else {
+                        self.eval(expression)?;
+                    }
                 }
                 Stmt::If(cond, yes, no) => {
                     if as_bool(self.eval(cond)?)? {

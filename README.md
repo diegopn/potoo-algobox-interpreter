@@ -88,7 +88,7 @@ The example prints `42`. The runner reads UTF-8 source files, takes `LIRE` value
 
 ## Install a prebuilt runner
 
-The release workflow is configured to publish native v0.3.0 packages for Linux x86_64 GNU, Windows x86_64 MSVC, Intel macOS x86_64, and Apple silicon macOS arm64. After publication, download your system's archive and `SHA256SUMS` from the [GitHub Releases page](https://github.com/diegopn/potoo-algobox-interpreter/releases). Each archive contains `potoo-algobox` (or `potoo-algobox.exe` on Windows) and the repository license. Run the commands below from the folder containing both downloads.
+The installation examples below refer to the stable v0.3.0 release. The current development package is 0.4.0. The release workflow requires a tag matching the package version and publishes native packages for Linux x86_64 GNU, Windows x86_64 MSVC, Intel macOS x86_64, and Apple silicon macOS arm64. After publication, download your system's archive and `SHA256SUMS` from the [GitHub Releases page](https://github.com/diegopn/potoo-algobox-interpreter/releases). Each archive contains `potoo-algobox` (or `potoo-algobox.exe` on Windows) and the repository license. Run the commands below from the folder containing both downloads.
 
 ### Linux x86_64 GNU
 
@@ -170,6 +170,8 @@ cargo run --locked --bin potoo-algobox -- example.algobox
 Call `parse(source)` and pass the resulting `Program` to `Interpreter::new(host).run(&program)`. Implement `Host` to provide input, output, drawing, and random integer services. Hosts can also confirm continuation after each 1,000 output operations, cancel through `should_stop`, and supply configured formula or extension functions through `call_local_function`. Runtime values and final variables are returned as public types.
 
 For debugging, return true from `Host::is_debugging` and handle `Host::on_statement`. Each `ExecutionPoint` contains the original one-based line and column and a sorted snapshot of visible variable names and rendered values. Loop headers are reported again on subsequent iterations. Returning an error from the callback stops execution. `should_stop` remains active with or without debugging.
+
+The parser accepts up to 16 MiB of source. Runtime text values are limited to 8 MiB and lists to 1,000,000 elements. Host callbacks remain responsible for their own allocations.
 
 Use `Interpreter::run_located` to obtain a `LocatedRuntimeError`. Its `location` is optional and refers to the responsible statement in the parsed program. The existing `run` and `RuntimeError` interfaces remain available.
 

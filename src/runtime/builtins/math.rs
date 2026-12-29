@@ -73,6 +73,9 @@ pub(super) fn call<H: Host>(
         _ => None,
     };
     if let Some(value) = value {
+        if !value.is_finite() {
+            return Err(err("résultat de calcul non fini"));
+        }
         return Ok(Some(Value::Number(value)));
     }
 
