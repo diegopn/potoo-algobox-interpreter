@@ -65,3 +65,42 @@ pub(super) fn as_index_zero_based(value: Value) -> Result<usize, RuntimeError> {
         usize::try_from(index).map_err(|_| err("position de caractère hors limites"))
     }
 }
+
+pub(super) fn validate_value(value: &Value) -> Result<(), RuntimeError> {
+    fn visit(
+        value: &Value,
+        depth: usize,
+        remaining: &mut usize,
+        active: &mut std::collections::HashSet<usize>,
+    ) -> Result<(), RuntimeError> {
+        if depth > 64 {
+            return Err(err("liste trop profonde"));
+        }
+        match value {
+            Value::Text(text) if text.len() > MAX_TEXT_BYTES => Err(err("texte trop long")),
+            Value::List(items) => {
+                let id = Rc::as_ptr(items) as usize;
+                if !active.insert(id) {
+                    return Err(err("liste cyclique"));
+                }
+                let items = items.try_borrow().map_err(|_| err("liste indisponible"))?;
+                *remaining = remaining
+                    .checked_sub(items.len())
+                    .ok_or_else(|| err("liste trop longue"))?;
+                for item in items.iter() {
+                    visit(item, depth + 1, remaining, active)?;
+                }
+                active.remove(&id);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+    let mut remaining = MAX_LIST_ELEMENTS;
+    visit(
+        value,
+        0,
+        &mut remaining,
+        &mut std::collections::HashSet::new(),
+    )
+}

@@ -92,7 +92,7 @@ impl<H: Host> Interpreter<H> {
             };
         }
         if self.functions.contains_key(&name.to_ascii_lowercase()) {
-            return self.call_function(name, args);
+            return self.call_function(name, args, false);
         }
         if let Some(value) = self.host.call_local_function(name, args).map_err(err)? {
             Ok(value)

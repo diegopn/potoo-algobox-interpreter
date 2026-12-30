@@ -14,10 +14,19 @@ pub struct Program {
     pub(crate) declarations: HashMap<String, DeclaredType>,
     pub(crate) functions: Arc<HashMap<String, Arc<Function>>>,
     pub(crate) statements: Vec<Stmt>,
+    pub(crate) columns: Vec<usize>,
+}
+
+impl Program {
+    /// Whether the main block contains neither declarations nor statements.
+    pub fn has_empty_main(&self) -> bool {
+        self.declarations.is_empty() && self.statements.is_empty()
+    }
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Function {
+    pub(crate) source_line: usize,
     pub(crate) name: String,
     pub(crate) parameters: Vec<String>,
     pub(crate) declarations: HashMap<String, DeclaredType>,
@@ -26,12 +35,16 @@ pub(crate) struct Function {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Stmt {
+    Located(usize, Box<Stmt>),
     Assign {
         name: String,
         index: Option<Expr>,
         value: Expr,
     },
-    Read(String),
+    Read {
+        name: String,
+        index: Option<Expr>,
+    },
     Display(Expr, bool),
     DisplayCalculation(Expr, bool),
     Evaluate(Expr),

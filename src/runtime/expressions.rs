@@ -4,6 +4,7 @@ impl<H: Host> Interpreter<H> {
     pub(super) fn eval(&mut self, expr: &Expr) -> Result<Value, RuntimeError> {
         match expr {
             Expr::Number(n) => Ok(Value::Number(*n)),
+            Expr::Text(s) if s.len() > MAX_TEXT_BYTES => Err(err("texte trop long")),
             Expr::Text(s) => Ok(Value::Text(s.clone())),
             Expr::Boolean(b) => Ok(Value::Boolean(*b)),
             Expr::Variable(name) if name.eq_ignore_ascii_case("Math.PI") => {
@@ -53,7 +54,9 @@ impl<H: Host> Interpreter<H> {
                     .iter()
                     .map(|a| self.eval(a))
                     .collect::<Result<Vec<_>, _>>()?;
-                self.call(name, &values)
+                let value = self.call(name, &values)?;
+                validate_value(&value)?;
+                Ok(value)
             }
         }
     }
@@ -66,6 +69,12 @@ impl<H: Host> Interpreter<H> {
             Add => match (a, b) {
                 (Value::Number(x), Value::Number(y)) => Ok(Value::Number(x + y)),
                 (Value::Text(mut x), Value::Text(y)) => {
+                    if x.len()
+                        .checked_add(y.len())
+                        .is_none_or(|len| len > MAX_TEXT_BYTES)
+                    {
+                        return Err(err("texte trop long"));
+                    }
                     x.push_str(&y);
                     Ok(Value::Text(x))
                 }

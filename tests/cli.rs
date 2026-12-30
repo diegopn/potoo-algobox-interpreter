@@ -164,7 +164,7 @@ fn cli_preserves_unicode_columns_and_string_escapes() {
         "",
     );
     assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("3:6:"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("3:15:"));
 }
 
 #[test]
@@ -188,4 +188,26 @@ fn cli_rejects_malformed_source_with_useful_diagnostic() {
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr.contains("1:1:"), "missing source location: {stderr}");
     assert!(stderr.contains("VARIABLES"), "missing diagnostic: {stderr}");
+}
+
+#[test]
+fn indexed_input_and_procedure_style_function_calls_work() {
+    let source = "FONCTION f()\nVARIABLES_FONCTION\nDEBUT_FONCTION\nAFFICHER 42\nFIN_FONCTION\nVARIABLES\na EST_DU_TYPE LISTE\nDEBUT_ALGORITHME\na[1] PREND_LA_VALEUR 1\nLIRE a[2]\nAPPELER_FONCTION f()\nAFFICHER a\nFIN_ALGORITHME";
+    let output = run_cli(source, "3:4\n");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"42[1, 3, 4]");
+}
+
+#[test]
+fn runtime_errors_include_the_statement_location() {
+    let output = run_cli(
+        "VARIABLES\nDEBUT_ALGORITHME\nAFFICHER 1/0\nFIN_ALGORITHME",
+        "",
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("3:1:"));
 }

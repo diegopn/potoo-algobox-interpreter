@@ -31,14 +31,43 @@ pub(crate) struct Token {
 }
 
 pub(crate) fn tokenize(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
+    tokenize_with_regions(source, line, |_, _, _| {})
+}
+
+pub(crate) fn tokenize_with_regions(
+    source: &str,
+    line: usize,
+    region: impl FnMut(std::ops::Range<usize>, bool, bool),
+) -> Result<Vec<Token>, Diagnostic> {
+    lex_inner(source, line, region, |_, _| {}, None)
+}
+
+pub(crate) fn lex_for_editor(
+    source: &str,
+    lexeme: impl FnMut(std::ops::Range<usize>, bool),
+    cancelled: &dyn Fn() -> bool,
+) -> Option<()> {
+    lex_inner(source, 1, |_, _, _| {}, lexeme, Some(cancelled)).ok()?;
+    (!cancelled()).then_some(())
+}
+
+fn lex_inner(
+    source: &str,
+    line: usize,
+    mut region: impl FnMut(std::ops::Range<usize>, bool, bool),
+    mut lexeme: impl FnMut(std::ops::Range<usize>, bool),
+    cancelled: Option<&dyn Fn() -> bool>,
+) -> Result<Vec<Token>, Diagnostic> {
     let mut at = 0;
     let mut column = 1;
+    let mut next_check = 0;
     let mut out = Vec::new();
     while at < source.len() {
         let c = source[at..]
             .chars()
             .next()
             .expect("byte offset must point to a character boundary");
+        check_cancelled(cancelled, column, &mut next_check, line)?;
         let token_column = column;
         if c.is_whitespace() {
             at += c.len_utf8();
@@ -46,6 +75,7 @@ pub(crate) fn tokenize(source: &str, line: usize) -> Result<Vec<Token>, Diagnost
             continue;
         }
         if source[at..].starts_with("//") {
+            region(column - 1..source.chars().count(), false, false);
             break;
         }
         if c == '!' {
@@ -56,6 +86,11 @@ pub(crate) fn tokenize(source: &str, line: usize) -> Result<Vec<Token>, Diagnost
                 });
                 at += 2;
                 column += 2;
+                continue;
+            }
+            if cancelled.is_some() {
+                at += 1;
+                column += 1;
                 continue;
             }
             return Err(Diagnostic {
@@ -120,6 +155,7 @@ pub(crate) fn tokenize(source: &str, line: usize) -> Result<Vec<Token>, Diagnost
                 let mut text: Option<String> = None;
                 let mut closed = false;
                 while at < source.len() {
+                    check_cancelled(cancelled, column, &mut next_check, line)?;
                     let current = source[at..]
                         .chars()
                         .next()
@@ -154,6 +190,10 @@ pub(crate) fn tokenize(source: &str, line: usize) -> Result<Vec<Token>, Diagnost
                         column += 1;
                     }
                 }
+                region(token_column - 1..column - 1, true, closed);
+                if !closed && cancelled.is_some() {
+                    break;
+                }
                 if !closed {
                     return Err(Diagnostic {
                         span: Span {
@@ -178,6 +218,7 @@ pub(crate) fn tokenize(source: &str, line: usize) -> Result<Vec<Token>, Diagnost
             d if d.is_ascii_digit() => {
                 let start = at;
                 while at < source.len() {
+                    check_cancelled(cancelled, column, &mut next_check, line)?;
                     let byte = source.as_bytes()[at];
                     if byte.is_ascii_digit()
                         || byte == b'.'
@@ -192,13 +233,18 @@ pub(crate) fn tokenize(source: &str, line: usize) -> Result<Vec<Token>, Diagnost
                         break;
                     }
                 }
-                let n = source[start..at].parse().map_err(|_| Diagnostic {
-                    span: Span {
-                        line,
-                        column: token_column,
-                    },
-                    message: "nombre incorrect".into(),
-                })?;
+                lexeme(token_column - 1..column - 1, false);
+                let n = if cancelled.is_some() {
+                    source[start..at].parse().unwrap_or(0.0)
+                } else {
+                    source[start..at].parse().map_err(|_| Diagnostic {
+                        span: Span {
+                            line,
+                            column: token_column,
+                        },
+                        message: "nombre incorrect".into(),
+                    })?
+                };
                 out.push(Token {
                     kind: Tk::Number(n),
                     column: token_column,
@@ -207,6 +253,7 @@ pub(crate) fn tokenize(source: &str, line: usize) -> Result<Vec<Token>, Diagnost
             a if a.is_ascii_alphabetic() || a == '_' => {
                 let start = at;
                 while at < source.len() {
+                    check_cancelled(cancelled, column, &mut next_check, line)?;
                     let byte = source.as_bytes()[at];
                     if byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'.' {
                         at += 1;
@@ -215,10 +262,15 @@ pub(crate) fn tokenize(source: &str, line: usize) -> Result<Vec<Token>, Diagnost
                         break;
                     }
                 }
+                lexeme(token_column - 1..column - 1, true);
                 out.push(Token {
                     kind: Tk::Ident(source[start..at].to_owned()),
                     column: token_column,
                 });
+            }
+            _ if cancelled.is_some() => {
+                at += c.len_utf8();
+                column += 1;
             }
             _ => {
                 return Err(Diagnostic {
@@ -236,4 +288,22 @@ pub(crate) fn tokenize(source: &str, line: usize) -> Result<Vec<Token>, Diagnost
         column: source.chars().count() + 1,
     });
     Ok(out)
+}
+
+fn check_cancelled(
+    cancelled: Option<&dyn Fn() -> bool>,
+    column: usize,
+    next_check: &mut usize,
+    line: usize,
+) -> Result<(), Diagnostic> {
+    if column >= *next_check {
+        if cancelled.is_some_and(|check| check()) {
+            return Err(Diagnostic {
+                span: Span { line, column },
+                message: "inspection cancelled".into(),
+            });
+        }
+        *next_check = column.saturating_add(4096);
+    }
+    Ok(())
 }

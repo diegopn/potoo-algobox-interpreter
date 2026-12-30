@@ -1,3 +1,4 @@
+use crate::catalog::keyword as kw;
 mod expressions;
 mod statements;
 
@@ -27,18 +28,71 @@ fn starts_with_ascii_ci(value: &str, prefix: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
-fn find_ascii_ci(value: &str, needle: &str) -> Option<usize> {
-    value
-        .as_bytes()
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+// The parser and editor share the output command definitions.
+const OUTPUT_COMMANDS: &[(&str, bool, bool)] = &[
+    (kw::AFFICHERCALCUL_STAR, true, true),
+    (kw::AFFICHERCALCUL, false, true),
+    (kw::AFFICHER_STAR, true, false),
+    (kw::AFFICHER, false, false),
+];
+
+fn output_command(line: &str) -> Option<(&'static str, bool, bool)> {
+    OUTPUT_COMMANDS.iter().copied().find(|(name, newline, _)| {
+        starts_with_ascii_ci(line, name)
+            && (*newline || line.as_bytes().get(name.len()) == Some(&b' '))
+    })
 }
 
-fn rfind_ascii_ci(value: &str, needle: &str) -> Option<usize> {
-    value
-        .as_bytes()
-        .windows(needle.len())
-        .rposition(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+/// The implicit line break for an AlgoBox output command name.
+pub fn editor_output_line_break(name: &str) -> Option<bool> {
+    OUTPUT_COMMANDS
+        .iter()
+        .find_map(|(command, newline, _)| name.eq_ignore_ascii_case(command).then_some(*newline))
+}
+
+fn keyword_positions<'a>(value: &'a str, needle: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let bytes = value.as_bytes();
+    let mut quote = None;
+    let mut escaped = false;
+    (0..bytes.len()).filter(move |&index| {
+        let byte = bytes[index];
+        if escaped {
+            escaped = false;
+            return false;
+        }
+        if let Some(delimiter) = quote {
+            if byte == 92 {
+                escaped = true;
+            } else if byte == delimiter {
+                quote = None;
+            }
+            return false;
+        }
+        if byte == 34 || byte == 39 {
+            quote = Some(byte);
+            return false;
+        }
+        bytes
+            .get(index..index + needle.len())
+            .is_some_and(|part| part.eq_ignore_ascii_case(needle.as_bytes()))
+    })
+}
+pub(crate) fn find_ascii_ci(value: &str, needle: &str) -> Option<usize> {
+    keyword_positions(value, needle).next()
+}
+pub(crate) fn rfind_ascii_ci(value: &str, needle: &str) -> Option<usize> {
+    keyword_positions(value, needle).last()
+}
+
+fn valid_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !crate::RESERVED_WORDS
+            .iter()
+            .any(|word| name.eq_ignore_ascii_case(word))
 }
 
 #[cfg(test)]
@@ -60,19 +114,26 @@ mod whitespace_tests {
 
 #[cfg(test)]
 mod keyword_scan_tests {
+    use super::kw;
     use super::{find_ascii_ci, rfind_ascii_ci, starts_with_ascii_ci};
 
     #[test]
     fn keyword_scans_ignore_ascii_case_and_keep_utf8_byte_offsets() {
         let line = "pré ALORS alors";
 
-        assert!(starts_with_ascii_ci("aFFichER 1", "AFFICHER"));
-        assert_eq!(find_ascii_ci(line, " ALORS"), Some(4));
-        assert_eq!(rfind_ascii_ci(line, " ALORS"), Some(10));
+        assert!(starts_with_ascii_ci("aFFichER 1", kw::AFFICHER));
+        assert_eq!(find_ascii_ci(line, kw::leading::ALORS), Some(4));
+        assert_eq!(rfind_ascii_ci(line, kw::leading::ALORS), Some(10));
     }
 }
 
 pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
+    if source.len() > 16 * 1024 * 1024 {
+        return Err(vec![Diagnostic {
+            span: Span { line: 1, column: 1 },
+            message: "source exceeds 16 MiB".into(),
+        }]);
+    }
     let lines: Vec<(usize, &str)> = source
         .lines()
         .enumerate()
@@ -86,22 +147,30 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
             (n + 1, line)
         })
         .collect();
+    let columns: Vec<_> = source
+        .lines()
+        .zip(&lines)
+        .map(|(raw, (_, line))| {
+            let offset = line.as_ptr() as usize - raw.as_ptr() as usize;
+            raw[..offset].chars().count() + 1
+        })
+        .collect();
     let mut declarations = HashMap::new();
     let mut start = None;
     let mut variables_header = None;
     let mut saw_variables = false;
     for (index, (line_no, line)) in lines.iter().enumerate() {
-        if line.eq_ignore_ascii_case("VARIABLES") {
+        if line.eq_ignore_ascii_case(kw::VARIABLES) {
             saw_variables = true;
             variables_header = Some(index);
             continue;
         }
-        if line.eq_ignore_ascii_case("DEBUT_ALGORITHME") {
+        if line.eq_ignore_ascii_case(kw::DEBUT_ALGORITHME) {
             start = Some(index + 1);
             break;
         }
         if saw_variables && !line.is_empty() && !line.starts_with("//") {
-            if let Some((name, ty)) = line.split_once(" EST_DU_TYPE ") {
+            if let Some((name, ty)) = line.split_once(kw::surrounded::EST_DU_TYPE) {
                 let kind = match declared_type(ty.trim()) {
                     Some(kind) => kind,
                     None => {
@@ -114,7 +183,22 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
                         }]);
                     }
                 };
-                declarations.insert(name.trim().to_ascii_lowercase(), kind);
+                let name = name.trim();
+                if !valid_name(name)
+                    || declarations
+                        .insert(name.to_ascii_lowercase(), kind)
+                        .is_some()
+                {
+                    return Err(vec![Diagnostic {
+                        span: Span {
+                            line: *line_no,
+                            column: 1,
+                        },
+                        message: format!(
+                            "nom de variable invalide ou déclaré plusieurs fois: {name}"
+                        ),
+                    }]);
+                }
             } else {
                 return Err(vec![Diagnostic {
                     span: Span {
@@ -145,16 +229,19 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
         &lines,
         variables_header.unwrap_or(0),
         &declarations,
+        &columns,
     )?);
     let mut parser = LineParser {
         lines: &lines,
+        columns: &columns,
         at: start,
         declarations: &declarations,
         fallback_declarations: None,
         parameters: &[],
+        depth: 0,
     };
-    let statements = parser.block(&["FIN_ALGORITHME"])?;
-    if !parser.is_line("FIN_ALGORITHME") {
+    let statements = parser.block(&[kw::FIN_ALGORITHME])?;
+    if !parser.is_line(kw::FIN_ALGORITHME) {
         return Err(vec![parser.error("FIN_ALGORITHME manquant")]);
     }
     parser.at += 1;
@@ -168,14 +255,15 @@ pub fn parse(source: &str) -> Result<Program, Vec<Diagnostic>> {
         declarations,
         functions,
         statements,
+        columns,
     })
 }
 
 fn declared_type(source: &str) -> Option<DeclaredType> {
     match source.to_ascii_uppercase().as_str() {
-        "NOMBRE" => Some(DeclaredType::Number),
-        "CHAINE" => Some(DeclaredType::Text),
-        "LISTE" => Some(DeclaredType::List),
+        kw::NOMBRE => Some(DeclaredType::Number),
+        kw::CHAINE => Some(DeclaredType::Text),
+        kw::LISTE => Some(DeclaredType::List),
         _ => None,
     }
 }
@@ -184,12 +272,13 @@ fn parse_functions(
     lines: &[(usize, &str)],
     before_variables: usize,
     globals: &HashMap<String, DeclaredType>,
+    columns: &[usize],
 ) -> Result<HashMap<String, Arc<Function>>, Vec<Diagnostic>> {
     let mut functions = HashMap::new();
     let mut at = 0;
     while at < before_variables {
         let (line_no, line) = &lines[at];
-        if !starts_with_ascii_ci(line, "FONCTION ") {
+        if !starts_with_ascii_ci(line, kw::trailing::FONCTION) {
             at += 1;
             continue;
         }
@@ -212,6 +301,15 @@ fn parse_functions(
                 message: "`)` attendu dans l'en-tête FONCTION".into(),
             }]
         })?;
+        if close < open || !header[close + 1..].trim().is_empty() {
+            return Err(vec![Diagnostic {
+                span: Span {
+                    line: *line_no,
+                    column: 1,
+                },
+                message: "délimiteurs invalides dans l'en-tête FONCTION".into(),
+            }]);
+        }
         let name = header[..open].trim().to_owned();
         let parameters: Vec<String> = if header[open + 1..close].trim().is_empty() {
             Vec::new()
@@ -222,7 +320,7 @@ fn parse_functions(
                 .collect()
         };
         let vars_marker = (at + 1..before_variables)
-            .find(|i| lines[*i].1.eq_ignore_ascii_case("VARIABLES_FONCTION"))
+            .find(|i| lines[*i].1.eq_ignore_ascii_case(kw::VARIABLES_FONCTION))
             .ok_or_else(|| {
                 vec![Diagnostic {
                     span: Span {
@@ -233,7 +331,7 @@ fn parse_functions(
                 }]
             })?;
         let body_marker = (vars_marker + 1..before_variables)
-            .find(|i| lines[*i].1.eq_ignore_ascii_case("DEBUT_FONCTION"))
+            .find(|i| lines[*i].1.eq_ignore_ascii_case(kw::DEBUT_FONCTION))
             .ok_or_else(|| {
                 vec![Diagnostic {
                     span: Span {
@@ -248,7 +346,7 @@ fn parse_functions(
             if decl.is_empty() || decl.starts_with("//") {
                 continue;
             }
-            let Some((var, ty)) = decl.split_once(" EST_DU_TYPE ") else {
+            let Some((var, ty)) = decl.split_once(kw::surrounded::EST_DU_TYPE) else {
                 return Err(vec![Diagnostic {
                     span: Span {
                         line: *decl_line_no,
@@ -266,23 +364,39 @@ fn parse_functions(
                     message: format!("type AlgoBox inconnu `{}`", ty.trim()),
                 }]);
             };
-            local_declarations.insert(var.trim().to_ascii_lowercase(), kind);
+            let var = var.trim();
+            if !valid_name(var)
+                || local_declarations
+                    .insert(var.to_ascii_lowercase(), kind)
+                    .is_some()
+            {
+                return Err(vec![Diagnostic {
+                    span: Span {
+                        line: *decl_line_no,
+                        column: 1,
+                    },
+                    message: format!("nom de variable invalide ou déclaré plusieurs fois: {var}"),
+                }]);
+            }
         }
         let (body, next_at) = {
             let mut parser = LineParser {
                 lines,
+                columns,
                 at: body_marker + 1,
                 declarations: &local_declarations,
                 fallback_declarations: Some(globals),
                 parameters: &parameters,
+                depth: 0,
             };
-            let body = parser.block(&["FIN_FONCTION"])?;
-            if !parser.is_line("FIN_FONCTION") {
+            let body = parser.block(&[kw::FIN_FONCTION])?;
+            if !parser.is_line(kw::FIN_FONCTION) {
                 return Err(vec![parser.error("FIN_FONCTION manquant")]);
             }
             (body, parser.at + 1)
         };
         let function = Function {
+            source_line: *line_no,
             name: name.clone(),
             parameters,
             declarations: local_declarations,

@@ -2,17 +2,28 @@ use super::*;
 
 impl<H: Host> Interpreter<H> {
     pub(super) fn variable(&self, name: &str) -> Result<Value, RuntimeError> {
-        self.variables
-            .get(&name.to_ascii_lowercase())
+        let key = name.to_ascii_lowercase();
+        self.frames
+            .last()
+            .and_then(|(vars, _)| vars.get(&key))
+            .or_else(|| self.variables.get(&key))
             .cloned()
-            .ok_or_else(|| err(&format!("variable `{name}` non déclarée")))
+            .ok_or_else(|| err(format!("variable '{name}' non déclarée")))
+    }
+    pub(super) fn type_of(&self, name: &str) -> Option<DeclaredType> {
+        let key = name.to_ascii_lowercase();
+        self.frames
+            .last()
+            .and_then(|(_, types)| types.get(&key))
+            .or_else(|| self.types.get(&key))
+            .copied()
     }
     pub(super) fn set(&mut self, name: &str, value: Value) -> Result<(), RuntimeError> {
+        validate_value(&value)?;
         let key = name.to_ascii_lowercase();
         let ty = self
-            .types
-            .get(&key)
-            .ok_or_else(|| err(&format!("variable `{name}` non déclarée")))?;
+            .type_of(name)
+            .ok_or_else(|| err(format!("variable '{name}' non déclarée")))?;
         let valid = matches!(
             (ty, &value),
             (DeclaredType::Number, Value::Number(_))
@@ -23,11 +34,15 @@ impl<H: Host> Interpreter<H> {
         let numeric_list = !matches!(ty, DeclaredType::List)
             || matches!(&value, Value::List(items) if items.borrow().iter().all(|item| matches!(item, Value::Number(_))));
         if !valid || !numeric_list {
-            return Err(err(&format!(
-                "valeur incompatible avec le type de `{name}`"
-            )));
+            return Err(err(format!("valeur incompatible avec le type de '{name}'")));
         }
-        self.variables.insert(key, value);
+        if let Some((variables, types)) = self.frames.last_mut()
+            && types.contains_key(&key)
+        {
+            variables.insert(key, value);
+        } else {
+            self.variables.insert(key, value);
+        }
         Ok(())
     }
     pub(super) fn tick(&mut self) -> Result<(), RuntimeError> {
