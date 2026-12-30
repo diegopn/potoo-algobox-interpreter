@@ -1,5 +1,6 @@
 use super::*;
 use crate::ast::{Expr, Op, Unary};
+use crate::catalog::keyword as kw;
 
 pub(super) struct ExprParser {
     tokens: Vec<Token>,
@@ -84,6 +85,11 @@ impl ExprParser {
                 return Err(self.error("expression trop complexe"));
             }
             self.at += 1;
+            if matches!(self.current().kind, Tk::Plus | Tk::Minus) {
+                return Err(
+                    self.error("encadrez l’opérande signé entre parenthèses, par exemple 3 + (-2)")
+                );
+            }
             let right = self.expression(prec + 1)?;
             left = Expr::Binary(Box::new(left), op, Box::new(right));
         }
@@ -100,15 +106,19 @@ impl ExprParser {
                 self.at += 1;
                 Ok(Expr::Text(s))
             }
-            Tk::Ident(s) if s.eq_ignore_ascii_case("VRAI") || s.eq_ignore_ascii_case("TRUE") => {
+            Tk::Ident(s)
+                if s.eq_ignore_ascii_case(kw::VRAI) || s.eq_ignore_ascii_case(kw::TRUE) =>
+            {
                 self.at += 1;
                 Ok(Expr::Boolean(true))
             }
-            Tk::Ident(s) if s.eq_ignore_ascii_case("FAUX") || s.eq_ignore_ascii_case("FALSE") => {
+            Tk::Ident(s)
+                if s.eq_ignore_ascii_case(kw::FAUX) || s.eq_ignore_ascii_case(kw::FALSE) =>
+            {
                 self.at += 1;
                 Ok(Expr::Boolean(false))
             }
-            Tk::Ident(s) if s.eq_ignore_ascii_case("NON") || s.eq_ignore_ascii_case("NOT") => {
+            Tk::Ident(s) if s.eq_ignore_ascii_case(kw::NON) || s.eq_ignore_ascii_case(kw::NOT) => {
                 self.at += 1;
                 Ok(Expr::Unary(Unary::Not, Box::new(self.expression(6)?)))
             }
@@ -151,8 +161,8 @@ impl ExprParser {
     }
     fn operator(&self) -> Option<(Op, u8)> {
         let v = match &self.current().kind {
-            Tk::Ident(s) if s.eq_ignore_ascii_case("OU") => (Op::Or, 1),
-            Tk::Ident(s) if s.eq_ignore_ascii_case("ET") => (Op::And, 2),
+            Tk::Ident(s) if s.eq_ignore_ascii_case(kw::OU) => (Op::Or, 1),
+            Tk::Ident(s) if s.eq_ignore_ascii_case(kw::ET) => (Op::And, 2),
             Tk::Eq => (Op::Eq, 3),
             Tk::Ne => (Op::Ne, 3),
             Tk::Lt => (Op::Lt, 3),

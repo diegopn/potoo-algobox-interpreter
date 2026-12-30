@@ -153,6 +153,19 @@ impl<H: Host> Interpreter<H> {
         &mut self.host
     }
     pub fn run(&mut self, program: &Program) -> Result<Execution, RuntimeError> {
+        self.initialize(program);
+        if self.block(&program.statements)?.is_some() {
+            return Err(err(
+                "RENVOYER ne peut être utilisé qu'à l'intérieur d'une fonction",
+            ));
+        }
+        Ok(Execution {
+            variables: std::mem::take(&mut self.variables),
+            instructions: self.instructions,
+        })
+    }
+
+    fn initialize(&mut self, program: &Program) {
         self.columns.clone_from(&program.columns);
         self.location = None;
         self.frames.clear();
@@ -164,25 +177,34 @@ impl<H: Host> Interpreter<H> {
         self.loop_iterations = 0;
         self.outputs_since_confirmation = 0;
         for (name, ty) in &self.types {
-            self.variables.insert(
-                name.clone(),
-                match ty {
-                    DeclaredType::Number => Value::Number(0.0),
-                    DeclaredType::Text => Value::Text(String::new()),
-                    DeclaredType::Boolean => Value::Boolean(false),
-                    DeclaredType::List => Value::List(Rc::new(RefCell::new(Vec::new()))),
-                },
-            );
+            self.variables.insert(name.clone(), default_value(*ty));
         }
-        if self.block(&program.statements)?.is_some() {
-            return Err(err(
-                "RENVOYER ne peut être utilisé qu'à l'intérieur d'une fonction",
-            ));
-        }
-        Ok(Execution {
-            variables: std::mem::take(&mut self.variables),
-            instructions: self.instructions,
-        })
+    }
+
+    /// Calls a named function after initializing the program, without executing
+    /// the main block. Host callbacks and normal function limits still apply.
+    pub fn invoke_function(
+        &mut self,
+        program: &Program,
+        name: &str,
+        args: &[Value],
+    ) -> Result<Value, RuntimeError> {
+        self.initialize(program);
+        self.call_function(name, args, false)
+    }
+
+    /// Calls a function and reports the responsible source statement on failure.
+    pub fn invoke_function_located(
+        &mut self,
+        program: &Program,
+        name: &str,
+        args: &[Value],
+    ) -> Result<Value, LocatedRuntimeError> {
+        self.invoke_function(program, name, args)
+            .map_err(|error| LocatedRuntimeError {
+                error,
+                location: self.location,
+            })
     }
 
     /// Runs the program and reports the responsible statement when available.

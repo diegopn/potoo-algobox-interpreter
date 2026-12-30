@@ -68,22 +68,7 @@ pub(super) fn call(name: &str, args: &[Value]) -> Result<Option<Value>, RuntimeE
 }
 
 pub(super) fn is_list_summary_function(name: &str) -> bool {
-    matches!(
-        name,
-        "ALGOBOX_SOMME"
-            | "ALGOBOX_MOYENNE"
-            | "ALGOBOX_VARIANCE"
-            | "ALGOBOX_ECART_TYPE"
-            | "ALGOBOX_MEDIANE"
-            | "ALGOBOX_QUARTILE1"
-            | "ALGOBOX_QUARTILE3"
-            | "ALGOBOX_QUARTILE1_BIS"
-            | "ALGOBOX_QUARTILE3_BIS"
-            | "ALGOBOX_MINIMUM"
-            | "ALGOBOX_MAXIMUM"
-            | "ALGOBOX_POS_MINIMUM"
-            | "ALGOBOX_POS_MAXIMUM"
-    )
+    crate::catalog::LIST_SUMMARY_FUNCTIONS.contains(&name)
 }
 
 pub(super) fn list_summary(name: &str, args: &[Value]) -> Result<Value, RuntimeError> {

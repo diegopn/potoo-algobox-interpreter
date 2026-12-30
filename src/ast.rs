@@ -17,8 +17,16 @@ pub struct Program {
     pub(crate) columns: Vec<usize>,
 }
 
+impl Program {
+    /// Whether the main block contains neither declarations nor statements.
+    pub fn has_empty_main(&self) -> bool {
+        self.declarations.is_empty() && self.statements.is_empty()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Function {
+    pub(crate) source_line: usize,
     pub(crate) name: String,
     pub(crate) parameters: Vec<String>,
     pub(crate) declarations: HashMap<String, DeclaredType>,
