@@ -31,15 +31,7 @@ pub(crate) struct Token {
 }
 
 pub(crate) fn tokenize(source: &str, line: usize) -> Result<Vec<Token>, Diagnostic> {
-    tokenize_with_regions(source, line, |_, _, _| {})
-}
-
-pub(crate) fn tokenize_with_regions(
-    source: &str,
-    line: usize,
-    region: impl FnMut(std::ops::Range<usize>, bool, bool),
-) -> Result<Vec<Token>, Diagnostic> {
-    lex_inner(source, line, region, |_, _| {}, None)
+    lex_inner(source, line, |_, _, _| {}, |_, _| {}, None, true)
 }
 
 pub(crate) fn lex_for_editor(
@@ -47,7 +39,16 @@ pub(crate) fn lex_for_editor(
     lexeme: impl FnMut(std::ops::Range<usize>, bool),
     cancelled: &dyn Fn() -> bool,
 ) -> Option<()> {
-    lex_inner(source, 1, |_, _, _| {}, lexeme, Some(cancelled)).ok()?;
+    lex_inner(source, 1, |_, _, _| {}, lexeme, Some(cancelled), false).ok()?;
+    (!cancelled()).then_some(())
+}
+
+pub(crate) fn lex_regions_for_editor(
+    source: &str,
+    region: impl FnMut(std::ops::Range<usize>, bool, bool),
+    cancelled: &dyn Fn() -> bool,
+) -> Option<()> {
+    lex_inner(source, 1, region, |_, _| {}, Some(cancelled), false).ok()?;
     (!cancelled()).then_some(())
 }
 
@@ -57,6 +58,7 @@ fn lex_inner(
     mut region: impl FnMut(std::ops::Range<usize>, bool, bool),
     mut lexeme: impl FnMut(std::ops::Range<usize>, bool),
     cancelled: Option<&dyn Fn() -> bool>,
+    collect_tokens: bool,
 ) -> Result<Vec<Token>, Diagnostic> {
     let mut at = 0;
     let mut column = 1;
@@ -80,10 +82,12 @@ fn lex_inner(
         }
         if c == '!' {
             if source.as_bytes().get(at + 1) == Some(&b'=') {
-                out.push(Token {
-                    kind: Tk::Ne,
-                    column: token_column,
-                });
+                if collect_tokens {
+                    out.push(Token {
+                        kind: Tk::Ne,
+                        column: token_column,
+                    });
+                }
                 at += 2;
                 column += 2;
                 continue;
@@ -116,10 +120,12 @@ fn lex_inner(
             _ => None,
         };
         if let Some(kind) = single {
-            out.push(Token {
-                kind,
-                column: token_column,
-            });
+            if collect_tokens {
+                out.push(Token {
+                    kind,
+                    column: token_column,
+                });
+            }
             at += c.len_utf8();
             column += 1;
             continue;
@@ -141,10 +147,12 @@ fn lex_inner(
                     at += 1;
                     column += 1;
                 }
-                out.push(Token {
-                    kind,
-                    column: token_column,
-                });
+                if collect_tokens {
+                    out.push(Token {
+                        kind,
+                        column: token_column,
+                    });
+                }
             }
             '"' | '\'' => {
                 let quote = c;
@@ -167,21 +175,25 @@ fn lex_inner(
                         break;
                     }
                     if current == '\\' && at + 1 < source.len() {
-                        text.get_or_insert_with(String::new)
-                            .push_str(&source[segment_start..at]);
+                        if collect_tokens {
+                            text.get_or_insert_with(String::new)
+                                .push_str(&source[segment_start..at]);
+                        }
                         at += 1;
                         column += 1;
                         let next = source[at..]
                             .chars()
                             .next()
                             .expect("escape has a following character");
-                        text.as_mut()
-                            .expect("escape initializes the string")
-                            .push(match next {
-                                'n' => '\n',
-                                't' => '\t',
-                                other => other,
-                            });
+                        if collect_tokens {
+                            text.as_mut().expect("escape initializes the string").push(
+                                match next {
+                                    'n' => '\n',
+                                    't' => '\t',
+                                    other => other,
+                                },
+                            );
+                        }
                         at += next.len_utf8();
                         column += 1;
                         segment_start = at;
@@ -203,17 +215,19 @@ fn lex_inner(
                         message: "chaîne non terminée".into(),
                     });
                 }
-                let text = match text {
-                    Some(mut text) => {
-                        text.push_str(&source[segment_start..at - quote.len_utf8()]);
-                        text
-                    }
-                    None => source[content_start..at - quote.len_utf8()].to_owned(),
-                };
-                out.push(Token {
-                    kind: Tk::Text(text),
-                    column: token_column,
-                });
+                if collect_tokens {
+                    let text = match text {
+                        Some(mut text) => {
+                            text.push_str(&source[segment_start..at - quote.len_utf8()]);
+                            text
+                        }
+                        None => source[content_start..at - quote.len_utf8()].to_owned(),
+                    };
+                    out.push(Token {
+                        kind: Tk::Text(text),
+                        column: token_column,
+                    });
+                }
             }
             d if d.is_ascii_digit() => {
                 let start = at;
@@ -234,21 +248,19 @@ fn lex_inner(
                     }
                 }
                 lexeme(token_column - 1..column - 1, false);
-                let n = if cancelled.is_some() {
-                    source[start..at].parse().unwrap_or(0.0)
-                } else {
-                    source[start..at].parse().map_err(|_| Diagnostic {
+                if collect_tokens {
+                    let n = source[start..at].parse().map_err(|_| Diagnostic {
                         span: Span {
                             line,
                             column: token_column,
                         },
                         message: "nombre incorrect".into(),
-                    })?
-                };
-                out.push(Token {
-                    kind: Tk::Number(n),
-                    column: token_column,
-                });
+                    })?;
+                    out.push(Token {
+                        kind: Tk::Number(n),
+                        column: token_column,
+                    });
+                }
             }
             a if a.is_ascii_alphabetic() || a == '_' => {
                 let start = at;
@@ -263,10 +275,12 @@ fn lex_inner(
                     }
                 }
                 lexeme(token_column - 1..column - 1, true);
-                out.push(Token {
-                    kind: Tk::Ident(source[start..at].to_owned()),
-                    column: token_column,
-                });
+                if collect_tokens {
+                    out.push(Token {
+                        kind: Tk::Ident(source[start..at].to_owned()),
+                        column: token_column,
+                    });
+                }
             }
             _ if cancelled.is_some() => {
                 at += c.len_utf8();
@@ -283,10 +297,12 @@ fn lex_inner(
             }
         }
     }
-    out.push(Token {
-        kind: Tk::Eof,
-        column: source.chars().count() + 1,
-    });
+    if collect_tokens {
+        out.push(Token {
+            kind: Tk::Eof,
+            column: source.chars().count() + 1,
+        });
+    }
     Ok(out)
 }
 

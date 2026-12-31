@@ -152,9 +152,11 @@ pub fn source_info(source: &str, line: usize) -> Option<SourceInfo> {
         return Some(SourceInfo::new(SourceConstruct::Program, command));
     }
 
-    let prefix = source.lines().take(line).collect::<Vec<_>>().join("\n");
     let program = parse(source)
-        .or_else(|_| parse(&format!("{prefix}\nFIN_ALGORITHME")))
+        .or_else(|_| {
+            let prefix = source.lines().take(line).collect::<Vec<_>>().join("\n");
+            parse(&format!("{prefix}\nFIN_ALGORITHME"))
+        })
         .ok();
     if let Some(program) = program {
         if let Some(function) = program
@@ -217,11 +219,9 @@ pub fn source_info(source: &str, line: usize) -> Option<SourceInfo> {
 /// Names declared in the program, including declarations in recoverable lines.
 pub fn declared_names(source: &str) -> Vec<String> {
     let mut names = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut add = |name: &str| {
-        if !names
-            .iter()
-            .any(|existing: &String| existing.eq_ignore_ascii_case(name))
-        {
+        if seen.insert(name.to_ascii_lowercase()) {
             names.push(name.to_owned());
         }
     };
@@ -255,6 +255,6 @@ pub fn declared_names(source: &str) -> Vec<String> {
             }
         }
     }
-    names.sort_by_key(|name| name.to_ascii_lowercase());
+    names.sort_by_cached_key(|name| name.to_ascii_lowercase());
     names
 }

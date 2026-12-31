@@ -16,42 +16,25 @@ pub enum SourceRegionKind {
 pub fn editor_regions(source: &str, cancelled: &dyn Fn() -> bool) -> Option<Vec<SourceRegion>> {
     let mut regions = Vec::new();
     let mut base = 0;
-    for (line_index, line) in source.split('\n').enumerate() {
+    for line in source.split('\n') {
         if cancelled() {
             return None;
         }
-        let mut text = line;
-        let mut offset = 0;
-        loop {
-            let status = crate::syntax::tokenize_with_regions(
-                text,
-                line_index + 1,
-                |range, literal, closed| {
-                    regions.push(SourceRegion {
-                        range: base + offset + range.start..base + offset + range.end,
-                        kind: if literal {
-                            SourceRegionKind::Literal
-                        } else {
-                            SourceRegionKind::Comment
-                        },
-                        closed,
-                    });
-                },
-            );
-            let Err(error) = status else { break };
-            if error.message == "chaîne non terminée" {
-                break;
-            }
-            let skip = error.span.column;
-            let Some((byte, character)) = text.char_indices().nth(skip.saturating_sub(1)) else {
-                break;
-            };
-            text = &text[byte + character.len_utf8()..];
-            offset += skip;
-            if text.is_empty() {
-                break;
-            }
-        }
+        crate::syntax::lex_regions_for_editor(
+            line,
+            |range, literal, closed| {
+                regions.push(SourceRegion {
+                    range: base + range.start..base + range.end,
+                    kind: if literal {
+                        SourceRegionKind::Literal
+                    } else {
+                        SourceRegionKind::Comment
+                    },
+                    closed,
+                });
+            },
+            cancelled,
+        )?;
         base += line.chars().count() + 1;
     }
     (!cancelled()).then_some(regions)

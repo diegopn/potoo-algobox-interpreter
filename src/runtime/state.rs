@@ -1,29 +1,48 @@
 use super::*;
+use std::borrow::Cow;
+
+fn variable_key(name: &str) -> Cow<'_, str> {
+    if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Owned(name.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(name)
+    }
+}
 
 impl<H: Host> Interpreter<H> {
     pub(super) fn variable(&self, name: &str) -> Result<Value, RuntimeError> {
-        let key = name.to_ascii_lowercase();
+        let key = variable_key(name);
         self.frames
             .last()
-            .and_then(|(vars, _)| vars.get(&key))
-            .or_else(|| self.variables.get(&key))
+            .and_then(|(vars, _)| vars.get(key.as_ref()))
+            .or_else(|| self.variables.get(key.as_ref()))
             .cloned()
             .ok_or_else(|| err(format!("variable '{name}' non déclarée")))
     }
     pub(super) fn type_of(&self, name: &str) -> Option<DeclaredType> {
-        let key = name.to_ascii_lowercase();
+        let key = variable_key(name);
         self.frames
             .last()
-            .and_then(|(_, types)| types.get(&key))
-            .or_else(|| self.types.get(&key))
+            .and_then(|(_, types)| types.get(key.as_ref()))
+            .or_else(|| self.types.get(key.as_ref()))
             .copied()
     }
     pub(super) fn set(&mut self, name: &str, value: Value) -> Result<(), RuntimeError> {
         validate_value(&value)?;
-        let key = name.to_ascii_lowercase();
-        let ty = self
-            .type_of(name)
-            .ok_or_else(|| err(format!("variable '{name}' non déclarée")))?;
+        let key = variable_key(name);
+        let local = self
+            .frames
+            .last()
+            .is_some_and(|(_, types)| types.contains_key(key.as_ref()));
+        let ty = if local {
+            self.frames
+                .last()
+                .and_then(|(_, types)| types.get(key.as_ref()))
+        } else {
+            self.types.get(key.as_ref())
+        }
+        .copied()
+        .ok_or_else(|| err(format!("variable '{name}' non déclarée")))?;
         let valid = matches!(
             (ty, &value),
             (DeclaredType::Number, Value::Number(_))
@@ -36,12 +55,17 @@ impl<H: Host> Interpreter<H> {
         if !valid || !numeric_list {
             return Err(err(format!("valeur incompatible avec le type de '{name}'")));
         }
-        if let Some((variables, types)) = self.frames.last_mut()
-            && types.contains_key(&key)
-        {
-            variables.insert(key, value);
+        if local {
+            let (variables, _) = self.frames.last_mut().expect("local scope exists");
+            if let Some(slot) = variables.get_mut(key.as_ref()) {
+                *slot = value;
+            } else {
+                variables.insert(key.into_owned(), value);
+            }
+        } else if let Some(slot) = self.variables.get_mut(key.as_ref()) {
+            *slot = value;
         } else {
-            self.variables.insert(key, value);
+            self.variables.insert(key.into_owned(), value);
         }
         Ok(())
     }
