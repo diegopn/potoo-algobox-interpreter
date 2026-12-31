@@ -90,7 +90,7 @@ The example prints `42`. The runner reads UTF-8 source files, takes `LIRE` value
 
 ## Install a prebuilt runner
 
-The installation examples below refer to the stable v0.3.0 release. The current development package is 0.4.0. The release workflow requires a tag matching the package version and publishes native packages for Linux x86_64 GNU and Windows x86_64 MSVC. After publication, download your system's archive and `SHA256SUMS` from the [GitHub Releases page](https://github.com/diegopn/potoo-algobox-interpreter/releases). Each archive contains `potoo-algobox` (or `potoo-algobox.exe` on Windows) and the repository license. Run the commands below from the folder containing both downloads.
+The installation examples below refer to the stable v0.3.0 release. The current development package is 0.5.0. The release workflow requires a tag matching the package version and publishes native packages for Linux x86_64 GNU and Windows x86_64 MSVC. After publication, download your system's archive and `SHA256SUMS` from the [GitHub Releases page](https://github.com/diegopn/potoo-algobox-interpreter/releases). Each archive contains `potoo-algobox` (or `potoo-algobox.exe` on Windows) and the repository license. Run the commands below from the folder containing both downloads.
 
 ### Linux x86_64 GNU
 

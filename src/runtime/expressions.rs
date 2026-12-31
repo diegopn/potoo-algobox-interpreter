@@ -10,7 +10,11 @@ impl<H: Host> Interpreter<H> {
             Expr::Variable(name) if name.eq_ignore_ascii_case("Math.PI") => {
                 Ok(Value::Number(std::f64::consts::PI))
             }
-            Expr::Variable(name) if name.to_ascii_lowercase().ends_with(".length") => {
+            Expr::Variable(name)
+                if name
+                    .get(name.len().saturating_sub(".length".len())..)
+                    .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".length")) =>
+            {
                 let base = &name[..name.len() - ".length".len()];
                 let Value::Text(value) = self.variable(base)? else {
                     return Err(err("`.length` nécessite une chaîne de caractères"));

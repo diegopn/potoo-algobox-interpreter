@@ -36,3 +36,9 @@ fn completes_declarations_without_program_wrappers() {
     );
     assert!(declared_names("nombre EST_DU_TYPE NOMBRE").is_empty());
 }
+
+#[test]
+fn declared_names_deduplicate_ascii_case_and_keep_sort_order() {
+    let source = "zeta EST_DU_TYPE NOMBRE\nSomme EST_DU_TYPE NOMBRE\nsomme EST_DU_TYPE NOMBRE\nAlpha EST_DU_TYPE NOMBRE";
+    assert_eq!(declared_names(source), ["alpha", "somme", "zeta"]);
+}
